@@ -474,16 +474,26 @@ async function guiasPendientes(cuenta: string, ahora = false) {
       }
     }
   }
+  // Marca de iComfly en la remisión: «iComfly #…», «Shopify», «chatbot» o «WhatsApp» en la observación o las notas.
+  const marcaIcomfly = (r: Json) =>
+    /icomfly|shopify|chatbot|whatsapp/i.test(`${r.observacion ?? ''} ${r.notas ?? ''} ${r.descripcion ?? ''}`);
+  const sinMarcaGt: Json[] = [];
   const desde = new Date(hoy - 3 * DAY_MS).toISOString().slice(0, 10), hasta = new Date(hoy + 2 * DAY_MS).toISOString().slice(0, 10);
   const rems = (await api.todas('remision_v', { desde, hasta, vigente: 1 }, PAGINAS_REGLAS))
     .filter((r) => r.vigente !== '0' && !r.id_guia_transporte && Number(r.total) > 0)
     // Guatemala: sin convenio solo las que sube iComfly (la observación dice «iComfly #…»), no ventas hechas a mano.
-    .filter((r) => r.convenio_dropshipping || (gt && /icomfly/i.test(String(r.observacion ?? ''))))
+    .filter((r) => r.convenio_dropshipping || (gt && (marcaIcomfly(r) || (sinMarcaGt.push(r), false))))
     // Guatemala: remisiones que alguna vez tuvieron guía (hecha a mano o anulada) no se vuelven a despachar solas.
     .filter((r) => !gt || !conGuiaGt.has(String(r.id)))
     .filter((r) => hoy - Date.parse(`${String(r.fecha_trans).replace(' ', 'T')}Z`) > espera)
     .filter((r) => !sinCobertura.has(Number(r.id)))
     .slice(0, ahora ? MAX_GUIAS_AHORA : MAX_CREAR);
+  // Guatemala: las que no traen marca de iComfly no se despachan solas, pero se avisa una vez con lo que dice la observación.
+  for (const r of sinMarcaGt.filter((x) => !conGuiaGt.has(String(x.id))).slice(0, 5)) {
+    const msg = `Remisión ${r.id}: sin marca de iComfly, no se despacha sola (observación: «${String(r.observacion ?? '').slice(0, 80)}»)`;
+    const [ya] = await tabla(`auto_eventos?cuenta=eq.${cuenta}&mensaje=eq.${encodeURIComponent(msg)}&select=id&limit=1`).catch(() => []);
+    if (!ya) await rpc('auto_evento', { p_cuenta: cuenta, p_sucursal: null, p_id: null, p_paso: 'guia', p_ok: false, p_mensaje: msg, p_datos: null });
+  }
   const hechas: Json[] = [];
   for (const r of rems) {
     if (!ahora && !(await sigueAutomatico(cuenta))) break;
