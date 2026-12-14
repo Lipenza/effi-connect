@@ -636,8 +636,11 @@ const CO_ARTICULOS: Record<string, { producto: string; convenio: string; bodega:
   '41': { producto: 'Picatodo', convenio: 'eqUdg2YM', bodega: '' },
 };
 // Bodega de la remisión: Bodega Cali va sin convenio; las demás, por su convenio (vacío = bodega propia Bogotá).
-function bodegaCo(convenio: string, bodegaEffi: string): BodegaCo | undefined {
-  if (!convenio && normCo(bodegaEffi).includes('cali')) return CO_CALI;
+// iComfly carga todo en Bogotá: si todos los artículos son de Bodega Cali, la guía sale de Cali igual (David no quiere
+// intervenir a mano; el inventario queda descontado de la bodega en que la cargó iComfly).
+function bodegaCo(convenio: string, bodegaEffi: string, items: Json[] = []): BodegaCo | undefined {
+  const arts = items.map((x) => CO_ARTICULOS[String(x.articulo)]);
+  if (!convenio && (normCo(bodegaEffi).includes('cali') || (arts.length && arts.every((a) => a?.bodega === 'cali')))) return CO_CALI;
   return CO_BODEGAS[convenio];
 }
 function proveedorCo(items: Json[], convenio: string, bodegaEffi: string): string[] {
@@ -647,7 +650,7 @@ function proveedorCo(items: Json[], convenio: string, bodegaEffi: string): strin
     const art = CO_ARTICULOS[a];
     if (!art) { m.push(`artículo ${a} sin bodega en las reglas: decir de dónde sale`); continue; }
     const cambiar: string[] = [];
-    if (art.bodega && !normCo(bodegaEffi).includes(art.bodega)) cambiar.push(`bodega ${art.bodega === 'cali' ? '«Bodega Cali»' : '«Bogota»'}`);
+    if (art.bodega && art.bodega !== 'cali' && !normCo(bodegaEffi).includes(art.bodega)) cambiar.push(`bodega ${art.bodega === 'cali' ? '«Bodega Cali»' : '«Bogota»'}`);
     const convOk = art.bodega === 'cali' ? convenio === '' : esPropia(art.convenio) ? esPropia(convenio) : convenio === art.convenio;
     if (!convOk) cambiar.push(art.convenio && !esPropia(art.convenio) ? `convenio ${CO_BODEGAS[art.convenio].nombre} (${art.convenio})` : 'sin convenio de dropshipping');
     if (cambiar.length) m.push(`${art.producto} (art. ${a}) sale de ${art.bodega === 'cali' ? 'Bodega Cali' : (CO_BODEGAS[art.convenio]?.nombre ?? 'Bogotá')}: en Effi poner ${cambiar.join(' y ')}`);
@@ -715,7 +718,7 @@ async function guiasColombia(cuenta: string, ahora = false) {
     const fp = String(r.t_forma_pago ?? (r.lista_formas_pago ?? r.formas_pago ?? [{}])[0]?.t_forma_pago ?? '');
     const obs = normCo(r.observacion);
     const sinRecaudo = obs.includes('sin recaudo') || fp === '1';
-    const bod = bodegaCo(String(r.convenio_dropshipping ?? '').trim(), String(r.nombre_bodega ?? ''));
+    const bod = bodegaCo(String(r.convenio_dropshipping ?? '').trim(), String(r.nombre_bodega ?? ''), Array.isArray(r.lista_detalles) ? r.lista_detalles : []);
     const ciudad = String(r.nombre_ciudad ?? '');
     const c = normCo(ciudad);
     const cel = telCo(r.telefono_cliente);
