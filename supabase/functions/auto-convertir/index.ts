@@ -461,9 +461,26 @@ async function guiasPendientes(cuenta: string, ahora = false) {
   const memoria = await memoriaCobertura(cuenta);
   const sinCobertura = await sinCoberturaTotal(cuenta);
   const hoy = Date.now();
+  // Guatemala (como Colombia): guías de 30 días, también anuladas, y celulares con guía vigente en 10 días.
+  const conGuiaGt = new Set<string>();
+  const celGt = new Map<string, string[]>();
+  if (gt) {
+    const dd = (n: number) => new Date(hoy + n * DAY_MS).toISOString().slice(0, 10);
+    for (const g of await api.todas('guia_transporte', { desde: dd(-30), hasta: dd(2) }, PAGINAS_REGLAS)) {
+      conGuiaGt.add(String(g.id_ref));
+      if (String(g.vigente) === '1' && !g.fecha_anular && String(g.fecha_trans ?? '').slice(0, 10) >= dd(-10)) {
+        const t = String(g.telefonos_destinatario ?? '').replace(/\D/g, '').slice(-8);
+        if (t) celGt.set(t, [...(celGt.get(t) ?? []), String(g.id_transaccion ?? g.guia ?? '')]);
+      }
+    }
+  }
   const desde = new Date(hoy - 3 * DAY_MS).toISOString().slice(0, 10), hasta = new Date(hoy + 2 * DAY_MS).toISOString().slice(0, 10);
   const rems = (await api.todas('remision_v', { desde, hasta, vigente: 1 }, PAGINAS_REGLAS))
-    .filter((r) => r.vigente !== '0' && !r.id_guia_transporte && (r.convenio_dropshipping || gt) && Number(r.total) > 0)
+    .filter((r) => r.vigente !== '0' && !r.id_guia_transporte && Number(r.total) > 0)
+    // Guatemala: sin convenio solo las que sube iComfly (la observación dice «iComfly #…»), no ventas hechas a mano.
+    .filter((r) => r.convenio_dropshipping || (gt && /icomfly/i.test(String(r.observacion ?? ''))))
+    // Guatemala: remisiones que alguna vez tuvieron guía (hecha a mano o anulada) no se vuelven a despachar solas.
+    .filter((r) => !gt || !conGuiaGt.has(String(r.id)))
     .filter((r) => hoy - Date.parse(`${String(r.fecha_trans).replace(' ', 'T')}Z`) > espera)
     .filter((r) => !sinCobertura.has(Number(r.id)))
     .slice(0, ahora ? MAX_GUIAS_AHORA : MAX_CREAR);
@@ -475,6 +492,13 @@ async function guiasPendientes(cuenta: string, ahora = false) {
     if (orden?.guia) continue;
     const ev = (ok: boolean | null, mensaje: string, datos: Json | null = null) =>
       rpc('auto_evento', { p_cuenta: cuenta, p_sucursal: orden?.sucursal ?? null, p_id: orden?.id ?? null, p_paso: 'guia', p_ok: ok, p_mensaje: mensaje, p_datos: datos });
+    if (gt) {
+      const cel = String(r.telefono_cliente ?? '').replace(/\D/g, '').slice(-8);
+      if (cel && celGt.get(cel)?.length) {
+        await ev(false, `Remisión ${r.id}: a revisar, el mismo celular ya tiene guía reciente (${celGt.get(cel)!.join(', ')}): posible pedido repetido`);
+        continue;
+      }
+    }
     const remitente = r.convenio_dropshipping ? cfg.reglas.remitentes?.[r.convenio_dropshipping] : cfg.reglas.remitenteGeneral;
     if (!remitente) { await ev(false, `Remisión ${r.id}: no hay guías anteriores con el convenio ${r.convenio_dropshipping} para saber el remitente`); continue; }
     const elegido = elegirTransporte(cuenta, cfg.reglas, memoria, String(r.direccion_cliente ?? ''), Number(r.ciudad_cliente), String(r.nombre_ciudad ?? ''));
