@@ -621,12 +621,45 @@ const CO_BODEGAS: Record<string, BodegaCo> = {
   OwJxNmvM: { nombre: 'KROMBI', remitente: 9, domina: false, activa: false, precios: null },
   Q4JySbQ9: { nombre: 'KROMBI', remitente: 9, domina: false, activa: false, precios: null },
 };
+// Producto → de dónde sale (sacado de las remisiones y guías reales de Effi, 14-dic). iComfly sube todo a la bodega
+// principal (Bogotá); si el artículo sale de otra bodega o proveedor, el agente no hace la guía y dice qué cambiar en Effi.
+// bodega: texto que debe tener el nombre de la bodega de Effi ('' = no se revisa); convenio: '' = sin convenio (bodega propia).
+const CO_CALI: BodegaCo = { nombre: 'Bodega Cali', remitente: 6, domina: false, activa: true, precios: null };
+const CO_ARTICULOS: Record<string, { producto: string; convenio: string; bodega: string }> = {
+  '15': { producto: 'Lipenza', convenio: 'DwGT86eu', bodega: 'bogota' },
+  '17': { producto: 'Kids Fokkus', convenio: 'DwGT86eu', bodega: 'bogota' },
+  '38': { producto: 'Gancho', convenio: '', bodega: 'cali' },
+  '47': { producto: 'Limpiador de farolas', convenio: '', bodega: 'cali' },
+  '39': { producto: 'Tijera Clever Cutter', convenio: 'ct8FJkRn', bodega: '' },
+  '40': { producto: 'Lámpara solar 616', convenio: 'LO9mhjom', bodega: '' },
+  '41': { producto: 'Picatodo', convenio: 'eqUdg2YM', bodega: '' },
+};
+// Bodega de la remisión: Bodega Cali va sin convenio; las demás, por su convenio (vacío = bodega propia Bogotá).
+function bodegaCo(convenio: string, bodegaEffi: string): BodegaCo | undefined {
+  if (!convenio && normCo(bodegaEffi).includes('cali')) return CO_CALI;
+  return CO_BODEGAS[convenio];
+}
+function proveedorCo(items: Json[], convenio: string, bodegaEffi: string): string[] {
+  const m: string[] = [];
+  const esPropia = (c: string) => c === '' || c === 'DwGT86eu';
+  for (const a of new Set(items.map((x) => String(x.articulo)))) {
+    const art = CO_ARTICULOS[a];
+    if (!art) { m.push(`artículo ${a} sin bodega en las reglas: decir de dónde sale`); continue; }
+    const cambiar: string[] = [];
+    if (art.bodega && !normCo(bodegaEffi).includes(art.bodega)) cambiar.push(`bodega ${art.bodega === 'cali' ? '«Bodega Cali»' : '«Bogota»'}`);
+    const convOk = art.bodega === 'cali' ? convenio === '' : esPropia(art.convenio) ? esPropia(convenio) : convenio === art.convenio;
+    if (!convOk) cambiar.push(art.convenio && !esPropia(art.convenio) ? `convenio ${CO_BODEGAS[art.convenio].nombre} (${art.convenio})` : 'sin convenio de dropshipping');
+    if (cambiar.length) m.push(`${art.producto} (art. ${a}) sale de ${art.bodega === 'cali' ? 'Bodega Cali' : (CO_BODEGAS[art.convenio]?.nombre ?? 'Bogotá')}: en Effi poner ${cambiar.join(' y ')}`);
+  }
+  return m;
+}
 function transportadoraCo(ciudad: string, bod: BodegaCo, sinRecaudo: boolean): Transp {
   const c = normCo(ciudad);
   const alt = CO_ALTERNA[c];
   if (alt === 'INTER') return sinRecaudo ? CO_T.INTER_SR : CO_T.INTER;
   if (alt && !sinRecaudo) return CO_T[alt];
-  const domina = CO_CIUDADES_DOMINA.has(c) && bod.domina;
+  // Bodega Cali: Domina solo dentro de Cali (David, 14-dic); a otras ciudades, Envía/Inter como sus guías.
+  const domina = CO_CIUDADES_DOMINA.has(c) && (bod.domina || (bod === CO_CALI && c === 'cali'));
   if (sinRecaudo) return domina ? CO_T.DOMINA_SR : CO_T.ENVIA_SR;
   return domina ? CO_T.DOMINA : CO_T.ENVIA;
 }
@@ -682,14 +715,17 @@ async function guiasColombia(cuenta: string, ahora = false) {
     const fp = String(r.t_forma_pago ?? (r.lista_formas_pago ?? r.formas_pago ?? [{}])[0]?.t_forma_pago ?? '');
     const obs = normCo(r.observacion);
     const sinRecaudo = obs.includes('sin recaudo') || fp === '1';
-    const bod = CO_BODEGAS[String(r.convenio_dropshipping ?? '').trim()];
+    const bod = bodegaCo(String(r.convenio_dropshipping ?? '').trim(), String(r.nombre_bodega ?? ''));
     const ciudad = String(r.nombre_ciudad ?? '');
     const c = normCo(ciudad);
     const cel = telCo(r.telefono_cliente);
     const total = Math.round(Number(r.total));
     const m: string[] = [];
     if (!items.length) m.push('remisión sin artículos');
-    if (!bod) m.push(`convenio ${r.convenio_dropshipping} sin bodega en las reglas`);
+    const prov = proveedorCo(items, String(r.convenio_dropshipping ?? '').trim(), String(r.nombre_bodega ?? ''));
+    m.push(...prov);
+    if (prov.length) { /* el resto de reglas del convenio se revisan cuando lo cambien */ }
+    else if (!bod) m.push(`convenio ${r.convenio_dropshipping} sin bodega en las reglas`);
     else if (!bod.activa) m.push(`proveedor ${bod.nombre} desvinculado`);
     else if (bod.precios) {
       const arts = new Set(items.map((x) => String(x.articulo)));
@@ -698,9 +734,9 @@ async function guiasColombia(cuenta: string, ahora = false) {
         if (!bod.precios[a]) m.push(`artículo ${a} sin precio oficial`);
         else if (!bod.precios[a].includes(total)) m.push(`precio $${total.toLocaleString('es-CO')} no es oficial`);
       }
-    } else if (String(r.estado_dropshipping ?? '') !== 'Aprobada') m.push(`dropshipping ${r.estado_dropshipping || 'sin estado'}: esperar a que ${bod.nombre} lo apruebe`);
+    } else if (bod !== CO_CALI && String(r.estado_dropshipping ?? '') !== 'Aprobada') m.push(`dropshipping ${r.estado_dropshipping || 'sin estado'}: esperar a que ${bod.nombre} lo apruebe`);
     if (total <= 0) m.push('total en $0');
-    if (!['1', '2'].includes(fp) && !obs.includes('sin recaudo')) m.push(`forma de pago ${fp || 'vacía'}: no se sabe si cobra al entregar`);
+    if (!['1', '2'].includes(fp) && !obs.includes('sin recaudo')) m.push(`forma de pago ${fp || 'vacía'}: en Effi poner contra entrega (o «sin recaudo» si ya pagó)`);
     if (!sinRecaudo && obs.includes('pagad')) m.push('la observación dice pagado: confirmar si cobra al entregar');
     if (obs.includes('no guia')) m.push('la observación dice NO GUIA');
     if (!r.ciudad_cliente || c.includes('no reconocida')) m.push('ciudad no reconocida');
