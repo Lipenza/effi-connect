@@ -624,7 +624,8 @@ const CO_BODEGAS: Record<string, BodegaCo> = {
 // Producto → de dónde sale (sacado de las remisiones y guías reales de Effi, 14-dic). iComfly sube todo a la bodega
 // principal (Bogotá); si el artículo sale de otra bodega o proveedor, el agente no hace la guía y dice qué cambiar en Effi.
 // bodega: texto que debe tener el nombre de la bodega de Effi ('' = no se revisa); convenio: '' = sin convenio (bodega propia).
-const CO_CALI: BodegaCo = { nombre: 'Bodega Cali', remitente: 6, domina: false, activa: true, precios: null };
+// Domina desde Bodega Cali a Bogotá, Medellín y Cali (David, 14-dic).
+const CO_CALI: BodegaCo = { nombre: 'Bodega Cali', remitente: 6, domina: true, activa: true, precios: null };
 const CO_ARTICULOS: Record<string, { producto: string; convenio: string; bodega: string }> = {
   '15': { producto: 'Lipenza', convenio: 'DwGT86eu', bodega: 'bogota' },
   '17': { producto: 'Kids Fokkus', convenio: 'DwGT86eu', bodega: 'bogota' },
@@ -658,8 +659,7 @@ function transportadoraCo(ciudad: string, bod: BodegaCo, sinRecaudo: boolean): T
   const alt = CO_ALTERNA[c];
   if (alt === 'INTER') return sinRecaudo ? CO_T.INTER_SR : CO_T.INTER;
   if (alt && !sinRecaudo) return CO_T[alt];
-  // Bodega Cali: Domina solo dentro de Cali (David, 14-dic); a otras ciudades, Envía/Inter como sus guías.
-  const domina = CO_CIUDADES_DOMINA.has(c) && (bod.domina || (bod === CO_CALI && c === 'cali'));
+  const domina = CO_CIUDADES_DOMINA.has(c) && bod.domina;
   if (sinRecaudo) return domina ? CO_T.DOMINA_SR : CO_T.ENVIA_SR;
   return domina ? CO_T.DOMINA : CO_T.ENVIA;
 }
