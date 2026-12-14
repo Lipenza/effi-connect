@@ -264,7 +264,9 @@ async function aprenderReglas(api: Effi, off: number, cuenta: string) {
     }
     sinCobertura = Object.fromEntries([...porCiudad].filter(([, c]) => c.dom === 0 && c.resp > 0).map(([k, c]) => [k, c.nombre]));
   }
-  return { remitentes, transporte, nombreTransportadora, formaPagoRemision, transportes, sinCobertura, guias_vistas: conDoc.length };
+  // Remitente más usado en todas las guías: para las remisiones sin convenio (Guatemala: las sube iComfly sin convenio).
+  const remitenteGeneral = masComun(conDoc.map((g) => String(g.remitente)));
+  return { remitentes, remitenteGeneral, transporte, nombreTransportadora, formaPagoRemision, transportes, sinCobertura, guias_vistas: conDoc.length };
 }
 
 // ahora = "Ejecutar ahora" del dueño: crea lo que esté listo aunque el país esté en Manual.
@@ -444,18 +446,24 @@ async function planearGuias(api: Effi, cuenta: string, reglas: Json, memoria: Se
 // quedaron sin guía por un error), con más de ESPERA_GUIA_MIN minutos para no chocar con quien la esté haciendo.
 async function guiasPendientes(cuenta: string, ahora = false) {
   const [cfg] = await tabla(`auto_config?cuenta=eq.${cuenta}&select=modo,reglas,centro_normal`);
-  if ((cfg?.modo !== 'automatico' && !ahora) || !creaEn(cuenta) || !cfg.reglas) return [];
+  const gt = PAIS_DE[cuenta] === 'GT';
+  if ((cfg?.modo !== 'automatico' && !ahora) || !creaEn(cuenta) || (!cfg.reglas && !gt)) return [];
   const espera = (ahora ? ESPERA_GUIA_AHORA_MIN : ESPERA_GUIA_MIN) * 60_000;
   const keys: { slug: string; api_key: string }[] = await rpc('effi_get_api_keys', {});
   const key = keys.find((k) => k.slug === cuenta)?.api_key;
   if (!key) return [];
   const api = new Effi(key);
+  // Guatemala: si las reglas guardadas no traen el remitente general (remisiones de iComfly sin convenio), se aprenden ya.
+  if (gt && !cfg.reglas?.remitenteGeneral) {
+    const [acc] = await tabla(`effi_accounts?slug=eq.${cuenta}&select=tz_offset_min`);
+    cfg.reglas = await aprenderReglas(api, Number(acc?.tz_offset_min ?? -360), cuenta);
+  }
   const memoria = await memoriaCobertura(cuenta);
   const sinCobertura = await sinCoberturaTotal(cuenta);
   const hoy = Date.now();
   const desde = new Date(hoy - 3 * DAY_MS).toISOString().slice(0, 10), hasta = new Date(hoy + 2 * DAY_MS).toISOString().slice(0, 10);
   const rems = (await api.todas('remision_v', { desde, hasta, vigente: 1 }, PAGINAS_REGLAS))
-    .filter((r) => r.vigente !== '0' && !r.id_guia_transporte && r.convenio_dropshipping && Number(r.total) > 0)
+    .filter((r) => r.vigente !== '0' && !r.id_guia_transporte && (r.convenio_dropshipping || gt) && Number(r.total) > 0)
     .filter((r) => hoy - Date.parse(`${String(r.fecha_trans).replace(' ', 'T')}Z`) > espera)
     .filter((r) => !sinCobertura.has(Number(r.id)))
     .slice(0, ahora ? MAX_GUIAS_AHORA : MAX_CREAR);
@@ -467,7 +475,7 @@ async function guiasPendientes(cuenta: string, ahora = false) {
     if (orden?.guia) continue;
     const ev = (ok: boolean | null, mensaje: string, datos: Json | null = null) =>
       rpc('auto_evento', { p_cuenta: cuenta, p_sucursal: orden?.sucursal ?? null, p_id: orden?.id ?? null, p_paso: 'guia', p_ok: ok, p_mensaje: mensaje, p_datos: datos });
-    const remitente = cfg.reglas.remitentes?.[r.convenio_dropshipping];
+    const remitente = r.convenio_dropshipping ? cfg.reglas.remitentes?.[r.convenio_dropshipping] : cfg.reglas.remitenteGeneral;
     if (!remitente) { await ev(false, `Remisión ${r.id}: no hay guías anteriores con el convenio ${r.convenio_dropshipping} para saber el remitente`); continue; }
     const elegido = elegirTransporte(cuenta, cfg.reglas, memoria, String(r.direccion_cliente ?? ''), Number(r.ciudad_cliente), String(r.nombre_ciudad ?? ''));
     if (!elegido) { await ev(false, `Remisión ${r.id}: no hay guías anteriores para saber la transportadora`); continue; }
