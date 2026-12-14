@@ -493,6 +493,18 @@ async function guiasPendientes(cuenta: string, ahora = false) {
     const ev = (ok: boolean | null, mensaje: string, datos: Json | null = null) =>
       rpc('auto_evento', { p_cuenta: cuenta, p_sucursal: orden?.sucursal ?? null, p_id: orden?.id ?? null, p_paso: 'guia', p_ok: ok, p_mensaje: mensaje, p_datos: datos });
     if (gt) {
+      // Entrega en oficina de otra transportadora (Forza, Guatex, Car Express…): CAEX no entrega ahí.
+      const dirGt = String(r.direccion_cliente ?? '').toLowerCase();
+      if (/oficina|recoger en/.test(dirGt) && !/caex|cargo expreso/.test(dirGt)) {
+        await ev(false, `Remisión ${r.id}: a revisar, pide recoger en oficina de otra transportadora («${String(r.direccion_cliente).slice(0, 60)}»); en Guatemala solo hay CAEX`);
+        continue;
+      }
+      // Celular que no es de Guatemala (8 dígitos, prefijo 502 si trae código de país).
+      const celTodo = String(r.telefono_cliente ?? '').replace(/\D/g, '');
+      if (celTodo.length !== 8 && !(celTodo.length === 11 && celTodo.startsWith('502'))) {
+        await ev(false, `Remisión ${r.id}: a revisar, el celular ${celTodo || 'vacío'} no es de Guatemala`);
+        continue;
+      }
       const cel = String(r.telefono_cliente ?? '').replace(/\D/g, '').slice(-8);
       if (cel && celGt.get(cel)?.length) {
         await ev(false, `Remisión ${r.id}: a revisar, el mismo celular ya tiene guía reciente (${celGt.get(cel)!.join(', ')}): posible pedido repetido`);
@@ -512,6 +524,7 @@ async function guiasPendientes(cuenta: string, ahora = false) {
       continue;
     }
     await ev(true, `Guía ${h.p?.guia ?? ''} creada para la remisión ${r.id}`, { respuesta: h.g.respuesta });
+    if (gt) { const c8 = String(r.telefono_cliente ?? '').replace(/\D/g, '').slice(-8); if (c8) celGt.set(c8, [...(celGt.get(c8) ?? []), String(h.p?.guia ?? '')]); }
     hechas.push({ remision: r.id, ok: true, guia: h.p?.guia });
   }
   return hechas;
