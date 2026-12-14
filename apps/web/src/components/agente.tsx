@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronRight, Clock, Pause, Play, Truck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { dinero, entero, haceCuanto } from "@/lib/formato";
-import { infoCuenta } from "@/lib/paises";
+import { infoCuenta, paisDeSlug } from "@/lib/paises";
 import { FlujoAgente } from "./flujo-agente";
 
 // Agente de órdenes de venta: Effi Connect vigila cada orden de venta (remisión con su convenio, guía, centro de costos
@@ -122,9 +122,10 @@ export function Agente({ cuenta, datos }: { cuenta: string; datos: DatosAuto }) 
 
   // El automático está montado para Guatemala y Ecuador; activarlo y pasarlo a manual piden confirmación en pantalla
   // (el navegador de la app bloquea las ventanas de confirmación). "Manual" = simular: arma lo que haría sin crear.
-  const automaticoPosible = cuenta === "TIENDA_GT" || cuenta === "TIENDA_EC";
+  // Además, toda cuenta de Guatemala o Colombia (por el código de país del slug): en Colombia solo hace la guía.
+  const automaticoPosible = cuenta === "TIENDA_GT" || cuenta === "TIENDA_EC" || ["GT", "CO"].includes(paisDeSlug(cuenta));
   // En Ecuador la API de Effi falla al crear remisiones (error 1452 dentro de Effi): allá Effi Connect hace solo las guías.
-  const creaRemision = cuenta === "TIENDA_GT";
+  const creaRemision = cuenta === "TIENDA_GT" || paisDeSlug(cuenta) === "GT";
   async function cambiarModo(m: Modo) {
     if (m === modo || (m === "automatico" && !automaticoPosible)) return;
     setGuardando("modo"); setError(null);
@@ -176,7 +177,7 @@ export function Agente({ cuenta, datos }: { cuenta: string; datos: DatosAuto }) 
   }
   // Guatemala y Ecuador tienen montada la creación; la orden debe tener la remisión lista, o la guía de una remisión ya
   // hecha (o un error para reintentar).
-  const creaEnEffi = cuenta === "TIENDA_GT" || cuenta === "TIENDA_EC";
+  const creaEnEffi = automaticoPosible;
   const puedeEjecutar = (o: OrdenAuto) =>
     datos.es_owner && creaEnEffi && (o.plan_estado === "lista" || o.plan_estado === "error") &&
     ((!!o.plan?.remision && creaRemision) || (!!o.plan?.remision_existente && !!o.plan?.guia));
@@ -202,7 +203,7 @@ export function Agente({ cuenta, datos }: { cuenta: string; datos: DatosAuto }) 
               <span className={`relative inline-flex size-3 rounded-full ${modo === "automatico" ? "bg-green" : "bg-muted"}`} />
             </span>
             <div>
-              <div className={`font-semibold ${modo === "automatico" ? "text-green" : ""}`}>Modo: {modo === "automatico" ? "Automático" : "Manual"}</div>
+              <div className={`font-semibold ${modo === "automatico" ? "text-green" : ""}`}>Modo: {modo === "automatico" ? "Automático" : modo === "vigilar" ? "En prueba" : "Manual"}</div>
               <div className="text-xs text-muted">
                 {modo === "automatico"
                   ? creaRemision
@@ -243,7 +244,13 @@ export function Agente({ cuenta, datos }: { cuenta: string; datos: DatosAuto }) 
               <Truck size={16} /> Pasar de remisión a guía{listasGuia.length ? ` (${entero(listasGuia.length)})` : ""}
             </button>
           ))}
-          {datos.es_owner && automaticoPosible && (confirmarModo ? (
+          {/* Cuenta en prueba (vigilar): primero se enciende en Manual, que solo simula y deja en la bitácora lo que haría. */}
+          {datos.es_owner && automaticoPosible && modo === "vigilar" ? (
+            <button onClick={() => cambiarModo("simular")} disabled={guardando === "modo"}
+              className="inline-flex items-center gap-2 rounded-full border border-blue/50 bg-blue/15 px-5 py-2.5 text-sm font-bold text-blue-2 hover:bg-blue/25 disabled:opacity-60">
+              <Play size={16} /> Encender en manual (simular)
+            </button>
+          ) : datos.es_owner && automaticoPosible && (confirmarModo ? (
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted">{modo === "automatico" ? "¿Pasar a modo manual?" : "¿Activar el modo automático?"}</span>
               <button onClick={() => { setConfirmarModo(false); cambiarModo(modo === "automatico" ? "simular" : "automatico"); }}

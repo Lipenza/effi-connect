@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { entero, haceCuanto } from "@/lib/formato";
-import { infoCuenta, ordenCuenta } from "@/lib/paises";
+import { infoCuenta, ordenCuenta, paisDeSlug } from "@/lib/paises";
 
 // 🤖 Agente flotante: una pestaña fija al borde derecho de cualquier pantalla. Al abrirla se ve el agente de cada país
 // (modo, lo de hoy, lo que falta y los errores) y, para el dueño, los mismos botones de /agente, sin tener que ir allá.
@@ -89,7 +89,7 @@ export function AgenteFlotante({ esOwner }: { esOwner: boolean }) {
               {paises?.length === 0 && <p className="py-8 text-center text-sm text-muted">No hay agente montado en tus tiendas.</p>}
               {paises?.map((p) => {
                 const info = infoCuenta(p.cuenta), m = MODO[p.modo] ?? MODO.apagado, r = p.resumen;
-                const prueba = p.modo === "vigilar" || !CREA.includes(p.cuenta);
+                const prueba = p.modo === "vigilar" || !(CREA.includes(p.cuenta) || ["GT", "CO"].includes(paisDeSlug(p.cuenta)));
                 return (
                   <div key={p.cuenta} className="card p-3">
                     <div className="flex items-center justify-between gap-2">

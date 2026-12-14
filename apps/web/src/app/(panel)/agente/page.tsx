@@ -1,6 +1,6 @@
 import { createClient, exigirModulo } from "@/lib/supabase/server";
 import { leerFiltros } from "@/lib/filtros";
-import { infoCuenta } from "@/lib/paises";
+import { infoCuenta, paisDeSlug } from "@/lib/paises";
 import { Encabezado } from "@/components/encabezado";
 import { Agente, type DatosAuto } from "@/components/agente";
 
@@ -27,7 +27,8 @@ export default async function AgentePage({ searchParams }: PageProps<"/agente">)
         conFechas={false}
       />
       {/* "vigilar" = solo se traen sus órdenes y remisiones (para En vivo); el agente de ese país sigue en prueba. */}
-      {!config || config.modo === "vigilar" ? (
+      {/* Guatemala y Colombia: aunque estén en prueba se ve el agente completo, con el botón para encenderlo en Manual. */}
+      {!config || (config.modo === "vigilar" && !["GT", "CO"].includes(paisDeSlug(cuenta))) ? (
         <div className="space-y-4">
           {/* Los mismos botones que en Guatemala y Ecuador, en prueba: aquí todavía no se ejecuta nada en Effi. */}
           <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
