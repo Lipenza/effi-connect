@@ -103,7 +103,7 @@ export default async function DespachoPage({ searchParams }: { searchParams: Pro
 
       <Panel titulo={`🚨 Más de ${LIMITE_HORAS} h sin relación de despacho`} detalle={`${entero(enAlarma.length)} guías`} className="mb-3">
         {enAlarma.length === 0 ? (
-          <Vacio>Ninguna guía atrasada: todas las bodegas y proveedores van al día. 👌</Vacio>
+          <Vacio>{todas.length ? "Ninguna guía atrasada: todas las bodegas y proveedores van al día. 👌" : "Esperando la primera revisión."}</Vacio>
         ) : (
           <TablaScroll>
             <thead><tr><th>Tienda</th><th>Despacha</th><th>Guía</th><th>Transportadora</th><th>Destino</th><th className="text-right">Creada</th><th className="text-right">Sin relación</th></tr></thead>
