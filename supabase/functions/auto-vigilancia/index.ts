@@ -186,7 +186,8 @@ async function novedadChats() {
   for (const n of pend) {
     const tel = (n.telefono ?? '').match(/\d{7,}/)?.[0] ?? '';
     if (!tel) continue;
-    const desde = Date.parse(n.desde) - 3600_000;
+    // iComfly se entera de la novedad por el rastreo y suele escribirle al cliente antes de que Effi la registre.
+    const desde = Date.parse(n.desde) - 36 * 3600_000;
     let mejor: { tienda: { id: number; nombre: string }; msgs: { de: string; texto: string; en: string }[] } | null = null;
     for (const tid of n.tiendas) {
       const t = tiendas.find((x) => x.id === tid);
