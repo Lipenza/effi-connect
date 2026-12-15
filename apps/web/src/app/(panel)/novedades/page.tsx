@@ -184,7 +184,7 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
 
       {reg && (
         <Panel titulo="🤖 Reglas automáticas" className="mt-3"
-          detalle="Cada 15 min. «Se rehúsa» la primera vez → nuevo intento con los datos de la guía (si no salió a reparto, queda marcada para reclamarle a la transportadora). Si vuelve a rehusarse → la llama la asesora desde la bandeja. Otra segunda novedad de la misma guía → devolver. Lo demás sigue en la bandeja."
+          detalle="Cada 15 min. «Se rehúsa» la primera vez → nuevo intento con los datos de la guía (si no salió a reparto, queda marcada para reclamarle a la transportadora). Si vuelve a rehusarse → la llama la asesora desde la bandeja. Otra segunda novedad de la misma guía → devolver, salvo dirección y «coordinar la entrega», que maneja iComfly con el cliente. Lo demás sigue en la bandeja."
           accion={reg.es_owner ? <ReglasModo cuenta={cuenta} modo={reg.modo ?? "apagado"} /> : <Chip s="nada">{reg.modo ?? "apagado"}</Chip>}>
           {reg.es_owner && (
             <p className="text-[11px] text-muted mb-2">Última revisión de reglas: {corrida(runReglas)} · Última lectura de chats de iComfly: {corrida(runChats)}</p>
