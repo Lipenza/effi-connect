@@ -5,6 +5,7 @@ import { entero, pct } from "@/lib/formato";
 import { infoCuenta, type Semaforo } from "@/lib/paises";
 import { Encabezado } from "@/components/encabezado";
 import { Barra, Chip, Kpi, Panel, TablaScroll, Vacio } from "@/components/ui";
+import { ReglasModo } from "@/components/novedades-reglas";
 import { NovedadesBandeja, type FilaNovedad, type Medidores, type Solucion } from "@/components/novedades-bandeja";
 
 type Fila = { cuenta: string; novedad: string; transportadora: string; guias: number; recuperadas: number; devueltas: number; abiertas: number };
@@ -51,6 +52,13 @@ type Senales = {
   por_ciudad: { ciudad: string; n: number; sin_reparto: number; en_bloque: number }[];
 };
 
+type Reglas = {
+  modo: string | null; es_owner: boolean;
+  decisiones: { guia: string; nombre_novedad: string; transportadora: string; ciudad: string; regla: string; accion: string; modo: string;
+    nombre_solucion: string | null; detalle: string | null; creado_en: string; envio_estado: string | null; envio_mensaje: string | null }[];
+};
+const REGLA_TXT: Record<string, string> = { rehusa_sin_reparto: "«Se rehúsa» sin salir a reparto", segunda_novedad: "Segunda novedad" };
+
 // Recuperación por transportadora: verde ≥ 30 %, amarillo ≥ 15 % (skill effi-dashboard).
 const semRecuperacion = (v: number | null): Semaforo => (v == null ? "nada" : v >= 0.3 ? "verde" : v >= 0.15 ? "naranja" : "rojo");
 
@@ -92,11 +100,13 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
     );
   }
 
-  const [{ data, error }, { data: qfData, error: qfError }, { data: senData }] = await Promise.all([
+  const [{ data, error }, { data: qfData, error: qfError }, { data: senData }, { data: regData }] = await Promise.all([
     supabase.rpc("kpi_novedades", rpcArgs(f)),
     supabase.rpc("novedades_que_funciona", { p_cuentas: f.cuentas, p_desde: sumarDias(hoy, -90), p_hasta: hoy }),
     supabase.rpc("novedades_senales_rehusa", { p_cuentas: f.cuentas, p_dias: 90 }),
+    supabase.rpc("novedad_reglas_ver", { p_cuenta: cuenta }),
   ]);
+  const reg = regData as Reglas | null;
   const sen = senData as Senales | null;
   const qf = ((qfData ?? []) as QF[]).filter((q) => Number(q.guias) >= 3);
   const filas = (data ?? []) as Fila[];
@@ -168,6 +178,34 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
           ) : <Vacio>Sin datos.</Vacio>}
         </Panel>
       </div>
+
+      {reg && (
+        <Panel titulo="🤖 Reglas automáticas" className="mt-3"
+          detalle="Cada 15 min. «Se rehúsa» que llega directo desde «En tránsito» (no salió a reparto) en la primera novedad → nuevo intento con los datos de la guía, y queda para reclamarle a la transportadora. Segunda novedad de la misma guía → devolver. Lo demás sigue en la bandeja."
+          accion={reg.es_owner ? <ReglasModo cuenta={cuenta} modo={reg.modo ?? "apagado"} /> : <Chip s="nada">{reg.modo ?? "apagado"}</Chip>}>
+          {reg.decisiones.length ? (
+            <TablaScroll>
+              <thead><tr><th>Cuándo</th><th>Guía</th><th>Regla</th><th>Acción</th><th>Solución en Effi</th><th>Transportadora</th><th>Ciudad</th><th>Resultado</th></tr></thead>
+              <tbody>{reg.decisiones.map((d) => (
+                <tr key={`${d.guia}|${d.modo}|${d.creado_en}`}>
+                  <td className="text-muted text-xs">{new Date(d.creado_en).toLocaleString("es-CO", { timeZone: "America/Bogota", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</td>
+                  <td className="font-mono text-xs">{d.guia}</td>
+                  <td>{REGLA_TXT[d.regla] ?? d.regla}</td>
+                  <td>{d.accion === "reintentar" ? "🔁 Nuevo intento" : "↩️ Devolver"}</td>
+                  <td className="text-sm">{d.nombre_solucion ?? "—"}</td>
+                  <td className="text-muted">{d.transportadora}</td>
+                  <td className="text-muted">{d.ciudad}</td>
+                  <td className="text-sm">{d.detalle ? <span className="text-amber">⚠️ {d.detalle}</span>
+                    : d.modo === "vista_previa" ? <span className="text-muted">Vista previa: no se envió</span>
+                    : d.envio_estado === "enviada" ? <span className="text-green">✓ Enviada a Effi</span>
+                    : d.envio_estado === "error" ? <span className="text-red">✗ {d.envio_mensaje}</span>
+                    : "Enviando…"}</td>
+                </tr>
+              ))}</tbody>
+            </TablaScroll>
+          ) : <Vacio>Todavía no hay novedades que cumplan las reglas. Se revisa cada 15 minutos.</Vacio>}
+        </Panel>
+      )}
 
       <Panel titulo="🧭 Qué funciona: reintentar o devolver" className="mt-3"
         detalle={`Últimos 90 días, por tipo de novedad y transportadora. «Se entrega» cuenta solo guías ya cerradas (entre paréntesis, cuántas). Sugerencia con ${MIN_CERRADAS} o más cerradas: reintentar si se entrega el 50 % o más, devolver si se entrega el 20 % o menos, si no llamar antes. Ojo: mide en qué terminó la guía, no si se reintentó o se dejó vencer; los cortes de 50 % y 20 % son una propuesta. «Cliente contestó» se llena cuando las asesoras registren las llamadas en la bandeja.`}>
