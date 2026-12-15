@@ -110,8 +110,12 @@ async function correr(mes: boolean, solo: string | null = null) {
 async function despacho() {
   const keys: { slug: string; api_key: string }[] = await rpc('effi_get_api_keys', '{}');
   const cuentas: { slug: string; tz_offset_min: number }[] = await tabla('effi_accounts?select=slug,tz_offset_min');
-  const resumen: Record<string, unknown> = {};
+  const resumen: Record<string, unknown> = { inicio: new Date().toISOString(), cuentas: keys.map((k) => k.slug) };
+  // Deja rastro al empezar y tras cada cuenta: si el trabajo se corta por tiempo, se ve hasta dónde llegó.
+  const marcar = () => rpc('vigia_registrar', JSON.stringify({ p_tipo: 'despacho', p_resumen: resumen })).catch(() => {});
+  await marcar();
   for (const { slug, api_key } of keys) {
+    resumen[slug] = { en_curso: new Date().toISOString() };
     try {
       const off = cuentas.find((c) => c.slug === slug)?.tz_offset_min ?? 0;
       const hoy = Date.now() + off * 60_000;
@@ -121,8 +125,10 @@ async function despacho() {
     } catch (e) {
       resumen[slug] = { error: String(e).slice(0, 200) };
     }
+    await marcar();
     await sleep(MIN_GAP_MS);
   }
+  resumen.fin = new Date().toISOString();
   return resumen;
 }
 

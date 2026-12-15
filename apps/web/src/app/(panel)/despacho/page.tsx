@@ -43,7 +43,8 @@ export default async function DespachoPage({ searchParams }: { searchParams: Pro
   const ultima = corrida as { en: string; resumen: Record<string, unknown> } | null;
   const fallas: [string, unknown][] = !ultima ? [] : typeof ultima.resumen?.error === "string"
     ? [["revisión", { error: ultima.resumen.error }]]
-    : Object.entries(ultima.resumen ?? {}).filter(([, v]) => v && typeof v === "object" && "error" in (v as object));
+    : Object.entries(ultima.resumen ?? {}).filter(([, v]) => v && typeof v === "object" && ("error" in (v as object) || "en_curso" in (v as object)))
+      .map(([c, v]) => [c, "en_curso" in (v as object) ? { error: "se cortó a mitad de la revisión" } : v] as [string, unknown]);
   const ahora = Date.now();
   const todas = ((data ?? []) as Guia[]).filter((g) => !f.cuentas?.length || f.cuentas.includes(g.cuenta));
 
