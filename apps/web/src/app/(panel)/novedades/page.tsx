@@ -43,6 +43,14 @@ function sugerencia(q: QF): { texto: string; s: Semaforo } {
 }
 const pctN = (e: number, c: number) => (Number(c) > 0 ? `${pct(Number(e) / Number(c))} (${entero(c)})` : "—");
 
+type Senales = {
+  total: number; con_historial: number; reparto_mismo_dia: number; sin_reparto_mismo_dia: number; en_bloque: number;
+  entregadas: number; devueltas: number;
+  por_hora: { hora: number | null; n: number }[]; estado_previo: { estado: string; n: number }[];
+  por_transportadora: { transportadora: string; n: number; sin_reparto: number; en_bloque: number; entregadas: number; devueltas: number }[];
+  por_ciudad: { ciudad: string; n: number; sin_reparto: number; en_bloque: number }[];
+};
+
 // Recuperación por transportadora: verde ≥ 30 %, amarillo ≥ 15 % (skill effi-dashboard).
 const semRecuperacion = (v: number | null): Semaforo => (v == null ? "nada" : v >= 0.3 ? "verde" : v >= 0.15 ? "naranja" : "rojo");
 
@@ -84,10 +92,12 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
     );
   }
 
-  const [{ data, error }, { data: qfData, error: qfError }] = await Promise.all([
+  const [{ data, error }, { data: qfData, error: qfError }, { data: senData }] = await Promise.all([
     supabase.rpc("kpi_novedades", rpcArgs(f)),
     supabase.rpc("novedades_que_funciona", { p_cuentas: f.cuentas, p_desde: sumarDias(hoy, -90), p_hasta: hoy }),
+    supabase.rpc("novedades_senales_rehusa", { p_cuentas: f.cuentas, p_dias: 90 }),
   ]);
+  const sen = senData as Senales | null;
   const qf = ((qfData ?? []) as QF[]).filter((q) => Number(q.guias) >= 3);
   const filas = (data ?? []) as Fila[];
   const total = filas.reduce((a, r) => a + Number(r.guias), 0);
@@ -191,6 +201,42 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
           </TablaScroll>
         ) : <Vacio>Sin novedades cerradas en los últimos 90 días.</Vacio>}
       </Panel>
+
+      {sen && sen.total > 0 && (
+        <Panel titulo="🕵️ «Se rehúsa a recibir»: señales de visita falsa" className="mt-3"
+          detalle="Últimos 90 días, una vez por guía. Sin reparto ese día = la guía no pasó por «reparto» en las 14 h antes de la novedad. En bloque = 3 o más iguales, misma transportadora y ciudad, en menos de 10 minutos.">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+            <Kpi etiqueta="Guías «se rehúsa»" valor={entero(sen.total)} nota={`${entero(sen.con_historial)} con historial de estados`} />
+            <Kpi etiqueta="Sin reparto ese día" valor={entero(sen.sin_reparto_mismo_dia)} nota={pct(sen.con_historial ? sen.sin_reparto_mismo_dia / sen.con_historial : null)} />
+            <Kpi etiqueta="Reportadas en bloque" valor={entero(sen.en_bloque)} nota={pct(sen.total ? sen.en_bloque / sen.total : null)} />
+            <Kpi etiqueta="Entregadas después" valor={entero(sen.entregadas)} nota={`${entero(sen.devueltas)} devueltas`} />
+          </div>
+          <div className="grid xl:grid-cols-3 gap-3">
+            <TablaScroll>
+              <thead><tr><th>Transportadora</th><th className="text-right">Guías</th><th className="text-right">Sin reparto</th><th className="text-right">En bloque</th><th className="text-right">Entregadas</th></tr></thead>
+              <tbody>{sen.por_transportadora.map((r) => (
+                <tr key={r.transportadora}><td>{r.transportadora}</td><td className="text-right num">{entero(r.n)}</td><td className="text-right num">{entero(r.sin_reparto)}</td><td className="text-right num">{entero(r.en_bloque)}</td><td className="text-right num">{entero(r.entregadas)}</td></tr>
+              ))}</tbody>
+            </TablaScroll>
+            <TablaScroll>
+              <thead><tr><th>Ciudad</th><th className="text-right">Guías</th><th className="text-right">Sin reparto</th><th className="text-right">En bloque</th></tr></thead>
+              <tbody>{sen.por_ciudad.map((r) => (
+                <tr key={r.ciudad}><td>{r.ciudad}</td><td className="text-right num">{entero(r.n)}</td><td className="text-right num">{entero(r.sin_reparto)}</td><td className="text-right num">{entero(r.en_bloque)}</td></tr>
+              ))}</tbody>
+            </TablaScroll>
+            <div className="space-y-3">
+              <TablaScroll>
+                <thead><tr><th>Estado justo antes</th><th className="text-right">Guías</th></tr></thead>
+                <tbody>{sen.estado_previo.map((r) => (<tr key={r.estado}><td>{r.estado}</td><td className="text-right num">{entero(r.n)}</td></tr>))}</tbody>
+              </TablaScroll>
+              <TablaScroll>
+                <thead><tr><th>Hora del reporte</th><th className="text-right">Guías</th></tr></thead>
+                <tbody>{sen.por_hora.map((r) => (<tr key={String(r.hora)}><td>{r.hora == null ? "—" : `${r.hora}:00`}</td><td className="text-right num">{entero(r.n)}</td></tr>))}</tbody>
+              </TablaScroll>
+            </div>
+          </div>
+        </Panel>
+      )}
     </>
   );
 }
