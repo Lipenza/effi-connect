@@ -1,5 +1,6 @@
 // auto-convertir: el Agente arma la remisión y la guía de cada orden de venta vigente sin remisión.
 // Simulación (cron): guarda en auto_ordenes.plan lo que enviaría a Effi y no crea nada.
+// Colombia (15-dic): orden de venta de iComfly → remisión desde la bodega de cada producto (remisionesColombia) y guía.
 // Creación (Guatemala y Ecuador): cuando el dueño pulsa "Ejecutar" o "Ejecutar ahora" (?ahora=1), o sola en modo
 // Automático (solo Guatemala), crea la remisión y después la
 // guía, dejando cada paso en auto_eventos (bitácora en vivo) y el resultado o el error de Effi, con lo enviado y lo
@@ -731,6 +732,103 @@ function entregaCo(hoy: Date, dias: number) {
 
 // Revisa las remisiones vigentes sin guía de los últimos 3 días. Simular: deja en la bitácora qué guía haría (una vez cada
 // 6 horas por remisión). Automático o «Ejecutar ahora»: la crea. Devuelve lo hecho.
+// ── Colombia: orden de venta de iComfly → remisión con la bodega de cada producto (pedido por el dueño, 15-dic) ──────
+// iComfly sube a Effi una ORDEN de venta (no pide existencias). El agente la pasa a remisión desde la bodega donde está
+// el producto (CO_ARTICULOS): Bodega Cali sin convenio; Lipenza y Kids en Bogotá con su convenio; proveedores en
+// Palmira con el suyo. Cantidades, precios y forma de pago se copian de la orden. La guía la hace guiasColombia después.
+const CO_BODEGA_ID: Record<string, number> = { bogota: 2, palmira: 3, cali: 4 };
+async function avisoUnaVez(cuenta: string, mensaje: string) {
+  const [ya] = await tabla(`auto_eventos?cuenta=eq.${cuenta}&mensaje=eq.${encodeURIComponent(mensaje)}&select=id&limit=1`).catch(() => []);
+  if (!ya) await rpc('auto_evento', { p_cuenta: cuenta, p_sucursal: null, p_id: null, p_paso: 'remision', p_ok: false, p_mensaje: mensaje, p_datos: null });
+}
+async function pausarCuenta(cuenta: string) {
+  await fetch(`${SUPABASE_URL}/rest/v1/auto_config?cuenta=eq.${cuenta}`, {
+    method: 'PATCH',
+    headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ modo: 'simular' }),
+  }).catch(() => {});
+}
+export function planRemisionCo(o: Json): { remision?: Json; problema?: string } {
+  const det: Json[] = Array.isArray(o.lista_detalles) ? o.lista_detalles : [];
+  if (!det.length) return { problema: 'la orden no trae artículos' };
+  const destinos = new Set<string>();
+  let convenio = '';
+  for (const d of det) {
+    const art = CO_ARTICULOS[String(d.articulo)];
+    if (!art) return { problema: `artículo ${d.articulo} (${d.descripcion ?? ''}) sin bodega en las reglas: decir de dónde sale` };
+    const bodega = art.bodega === 'cali' ? 'cali' : art.convenio === 'DwGT86eu' ? 'bogota' : 'palmira';
+    destinos.add(`${bodega}|${art.convenio}`);
+    convenio = art.convenio;
+    if (Number(d.descuento ?? 0) > 0) return { problema: 'la orden trae descuento: hacer la remisión a mano' };
+  }
+  if (destinos.size > 1) return { problema: 'la orden mezcla productos de bodegas distintas: hacer la remisión a mano' };
+  const bodega = [...destinos][0].split('|')[0];
+  const fp: Json[] = Array.isArray(o.lista_formas_pago) ? o.lista_formas_pago : [];
+  if (!fp.length) return { problema: 'la orden no trae forma de pago' };
+  const remision: Json = {
+    idempotency_key: `torre-co-rv-${o.sucursal}-${o.id}`,
+    action: 3,
+    json_ref: JSON.stringify([{ sucursal: Number(o.sucursal), id: Number(o.id) }]),
+    sucursal: Number(o.sucursal), bodega: CO_BODEGA_ID[bodega], centro_costos: Number(o.centro_costos ?? 1),
+    fecha_entrega: String(o.fecha_entrega ?? '').slice(0, 10), divisa: 'COP', trm: 1,
+    cliente: o.cliente, id_pais_cliente: Number(o.pais_cliente), id_provincia_cliente: Number(o.provincia_cliente),
+    id_ciudad_cliente: Number(o.ciudad_cliente), direccion_cliente: o.direccion_cliente,
+    articulo: det.map((d) => Number(d.articulo)), descripcion: det.map((d) => d.descripcion),
+    cantidad: det.map((d) => Number(d.cantidad)), precio: det.map((d) => Number(d.p_venta)),
+    t_forma_pago: fp.map((f) => Number(f.t_forma_pago)), valor_forma_pago: fp.map((f) => Number(f.valor)),
+  };
+  if (convenio) remision.convenio_dropshipping = convenio;
+  return { remision };
+}
+// Solo la cuenta de Effi de Izana Vital/Tiendazentro (los ids de CO_ARTICULOS son de esa empresa en Effi).
+const CO_CUENTA_ORDENES = 'IZANA_VITAL_CO';
+const TOTAL_NO_CUADRA = 'total no cuadra';
+async function remisionesColombia(cuenta: string, ahora = false): Promise<{ pausada: boolean }> {
+  if (cuenta !== CO_CUENTA_ORDENES) return { pausada: false };
+  const [cfg] = await tabla(`auto_config?cuenta=eq.${cuenta}&select=modo,creacion_habilitada`);
+  if (!cfg || !((cfg.modo === 'automatico' || ahora) && cfg.creacion_habilitada === true)) return { pausada: false };
+  const keys: { slug: string; api_key: string }[] = await rpc('effi_get_api_keys', {});
+  const key = keys.find((k) => k.slug === cuenta)?.api_key;
+  if (!key) return { pausada: false };
+  const api = new Effi(key);
+  const hoy = Date.now();
+  const desde = new Date(hoy - 3 * DAY_MS).toISOString().slice(0, 10), hasta = new Date(hoy + 2 * DAY_MS).toISOString().slice(0, 10);
+  const ordenes = (await api.todas('orden_v', { desde, hasta }, PAGINAS_REGLAS))
+    .filter((o) => String(o.vigente) === '1' && !o.id_remision_v && Number(o.total) > 0)
+    // Dos minutos de espera para que iComfly termine de subirla (fecha_trans leída igual que en guiasColombia).
+    .filter((o) => hoy - Date.parse(`${String(o.fecha_trans).replace(' ', 'T')}Z`) > 2 * 60_000)
+    .slice(0, MAX_CREAR);
+  for (const o of ordenes) {
+    if (!ahora && !(await sigueAutomatico(cuenta))) break;
+    const doc = String(o.id_transaccion ?? o.id);
+    // Solo las órdenes que sube iComfly («iComfly #…» en la observación); las hechas a mano en Effi no se tocan.
+    if (!/icomfly/i.test(String(o.observacion ?? ''))) {
+      await avisoUnaVez(cuenta, `Orden ${doc}: no es de iComfly, no se pasa sola a remisión (observación: «${String(o.observacion ?? '').replace(/<[^>]+>/g, ' ').slice(0, 80)}»)`);
+      continue;
+    }
+    const { remision, problema } = planRemisionCo(o);
+    if (!remision) { await avisoUnaVez(cuenta, `Orden ${doc}: ${problema}`); continue; }
+    const ev = (ok: boolean | null, mensaje: string, datos: Json | null = null) =>
+      rpc('auto_evento', { p_cuenta: cuenta, p_sucursal: null, p_id: null, p_paso: 'remision', p_ok: ok, p_mensaje: `Orden ${doc}: ${mensaje}`, p_datos: datos });
+    const r = await api.post('remision_v', remision);
+    if (!r.ok) {
+      await avisoUnaVez(cuenta, `Orden ${doc}: Effi no dejó crear la remisión: ${r.respuesta?.mensaje ?? `HTTP ${r.status}`}`);
+      continue;
+    }
+    const data = r.respuesta?.data as Json;
+    const totalRem = Number(data?.total ?? NaN);
+    // Seguro: si el total de la remisión no es el de la orden, se cobraría mal. Se pausa el agente, esa remisión nunca
+    // recibe guía sola (guiasColombia lee este aviso) y no se hace ninguna guía en esta corrida.
+    if (!(Math.abs(totalRem - Number(o.total)) <= 2)) {
+      await ev(false, `remisión ${data?.id_transaccion ?? data?.id} [id=${data?.id}] ${TOTAL_NO_CUADRA}: quedó por ${totalRem} y la orden es por ${Number(o.total)}. Agente pausado; anular esa remisión en Effi`, { enviado: remision, respuesta: r.respuesta });
+      await pausarCuenta(cuenta);
+      return { pausada: true };
+    }
+    await ev(true, `remisión ${data?.id_transaccion ?? data?.id} creada desde ${remision.bodega === 4 ? 'Bodega Cali' : remision.bodega === 2 ? 'Bogotá' : 'Palmira'} por ${totalRem}`, { enviado: remision, respuesta: r.respuesta });
+  }
+  return { pausada: false };
+}
+
 async function guiasColombia(cuenta: string, ahora = false) {
   const [cfg] = await tabla(`auto_config?cuenta=eq.${cuenta}&select=modo,creacion_habilitada`);
   if (!cfg) return [];
@@ -751,7 +849,14 @@ async function guiasColombia(cuenta: string, ahora = false) {
   const rems = (await api.todas('remision_v', { desde: dia(-10), hasta }, PAGINAS_REGLAS)).filter((r) => String(r.vigente) === '1');
   const ordenes = await api.todas('orden_v', { desde: dia(-10), hasta }, PAGINAS_REGLAS);
   const guias = await api.todas('guia_transporte', { desde: dia(-30), hasta }, PAGINAS_REGLAS);
-  const deOrden = new Set(ordenes.filter((o) => o.id_remision_v).map((o) => String(o.id_remision_v)));
+  // Remisiones de órdenes del flujo viejo (LucidBot) no se tocan; las que hizo el agente desde órdenes de iComfly sí.
+  // En la cuenta de Tiendazentro, las remisiones que el agente hizo desde órdenes de iComfly sí reciben guía.
+  const deOrden = new Set(ordenes.filter((o) => o.id_remision_v
+    && !(cuenta === CO_CUENTA_ORDENES && /icomfly/i.test(String(o.observacion ?? ''))))
+    .map((o) => String(o.id_remision_v)));
+  // Remisiones cuyo total no cuadró con la orden: nunca reciben guía sola.
+  const malas = ((await tabla(`auto_eventos?cuenta=eq.${cuenta}&mensaje=ilike.*${encodeURIComponent(TOTAL_NO_CUADRA)}*&select=mensaje&order=id.desc&limit=500`).catch(() => [])) as Json[])
+    .map((e) => String(e.mensaje));
   // Remisiones que alguna vez tuvieron guía (también anuladas): no se les vuelve a crear sola.
   const conGuia = new Set(guias.map((g) => String(g.id_ref)));
   const vigentes10 = guias.filter((g) => String(g.vigente) === '1' && !g.fecha_anular && String(g.fecha_envio ?? g.fecha_trans ?? '').slice(0, 10) >= dia(-10));
@@ -760,7 +865,8 @@ async function guiasColombia(cuenta: string, ahora = false) {
 
   const espera = (ahora ? ESPERA_GUIA_AHORA_MIN : ESPERA_GUIA_MIN) * 60_000;
   const cand = rems.filter((r) => !r.id_guia_transporte && String(r.fecha_trans).slice(0, 10) >= reciente
-    && !deOrden.has(String(r.id)) && !conGuia.has(String(r.id)));
+    && !deOrden.has(String(r.id)) && !conGuia.has(String(r.id))
+    && !malas.some((msg) => msg.includes(`remisión ${r.id_transaccion} `) || msg.includes(`[id=${r.id}]`)));
   const desde6h = new Date(Date.now() - 6 * 3600_000).toISOString();
   const hechas: Json[] = [];
   for (const r of cand.slice(0, ahora ? MAX_GUIAS_AHORA : MAX_CREAR * 2)) {
@@ -907,9 +1013,15 @@ Deno.serve(async (req) => {
         }
       } else {
         // Si la parte de órdenes falla (p. ej. Effi pide esperar), las guías de las remisiones hechas se hacen igual.
+        // En Colombia convertir solo guarda el plan (vigilancia del panel); la remisión la hace remisionesColombia.
         try { await convertir(cuenta, ahora); }
         catch (e) { await rpc('auto_error_conversion', { p_cuenta: cuenta, p_error: String(e) }).catch(() => {}); }
-        if (PAIS_DE[cuenta] === 'CO') await guiasColombia(cuenta, ahora); else await guiasPendientes(cuenta, ahora);
+        if (PAIS_DE[cuenta] === 'CO') {
+          let pausada = false;
+          try { pausada = (await remisionesColombia(cuenta, ahora)).pausada; }
+          catch (e) { await rpc('auto_error_conversion', { p_cuenta: cuenta, p_error: String(e) }).catch(() => {}); }
+          if (!pausada) await guiasColombia(cuenta, ahora);
+        } else await guiasPendientes(cuenta, ahora);
       }
     } catch (e) {
       await rpc('auto_error_conversion', { p_cuenta: cuenta, p_error: String(e) }).catch(() => {});
