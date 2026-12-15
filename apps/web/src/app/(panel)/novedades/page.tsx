@@ -100,12 +100,15 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
     );
   }
 
-  const [{ data, error }, { data: qfData, error: qfError }, { data: senData }, { data: regData }] = await Promise.all([
+  const [{ data, error }, { data: qfData, error: qfError }, { data: senData }, { data: regData }, { data: runReglas }, { data: runChats }] = await Promise.all([
     supabase.rpc("kpi_novedades", rpcArgs(f)),
     supabase.rpc("novedades_que_funciona", { p_cuentas: f.cuentas, p_desde: sumarDias(hoy, -90), p_hasta: hoy }),
     supabase.rpc("novedades_senales_rehusa", { p_cuentas: f.cuentas, p_dias: 90 }),
     supabase.rpc("novedad_reglas_ver", { p_cuenta: cuenta }),
+    supabase.rpc("vigia_ultima", { p_tipo: "reglas" }),
+    supabase.rpc("vigia_ultima", { p_tipo: "novchat" }),
   ]);
+  const corrida = (r: unknown) => { const x = r as { en: string; resumen: unknown } | null; return x ? `${new Date(x.en).toLocaleTimeString("es-CO", { timeZone: "America/Bogota", hour: "numeric", minute: "2-digit" })} ${JSON.stringify(x.resumen)}` : "sin registro"; };
   const reg = regData as Reglas | null;
   const sen = senData as Senales | null;
   const qf = ((qfData ?? []) as QF[]).filter((q) => Number(q.guias) >= 3);
@@ -183,6 +186,9 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
         <Panel titulo="🤖 Reglas automáticas" className="mt-3"
           detalle="Cada 15 min. «Se rehúsa» la primera vez → nuevo intento con los datos de la guía (si no salió a reparto, queda marcada para reclamarle a la transportadora). Si vuelve a rehusarse → la llama la asesora desde la bandeja. Otra segunda novedad de la misma guía → devolver. Lo demás sigue en la bandeja."
           accion={reg.es_owner ? <ReglasModo cuenta={cuenta} modo={reg.modo ?? "apagado"} /> : <Chip s="nada">{reg.modo ?? "apagado"}</Chip>}>
+          {reg.es_owner && (
+            <p className="text-[11px] text-muted mb-2">Última revisión de reglas: {corrida(runReglas)} · Última lectura de chats de iComfly: {corrida(runChats)}</p>
+          )}
           {reg.decisiones.length ? (
             <TablaScroll>
               <thead><tr><th>Cuándo</th><th>Guía</th><th>Regla</th><th>Acción</th><th>Solución en Effi</th><th>Transportadora</th><th>Ciudad</th><th>Resultado</th></tr></thead>
