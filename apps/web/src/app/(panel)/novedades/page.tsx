@@ -160,7 +160,7 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
       </div>
 
       <Panel titulo="🧭 Qué funciona: reintentar o devolver" className="mt-3"
-        detalle={`Últimos 90 días, por tipo de novedad y transportadora. «Se entrega» cuenta solo guías ya cerradas (entre paréntesis, cuántas). Sugerencia con ${MIN_CERRADAS} o más cerradas: reintentar si se entrega el 50 % o más, devolver si se entrega el 20 % o menos, si no llamar antes.`}>
+        detalle={`Últimos 90 días, por tipo de novedad y transportadora. «Se entrega» cuenta solo guías ya cerradas (entre paréntesis, cuántas). Sugerencia con ${MIN_CERRADAS} o más cerradas: reintentar si se entrega el 50 % o más, devolver si se entrega el 20 % o menos, si no llamar antes. Ojo: mide en qué terminó la guía, no si se reintentó o se dejó vencer; los cortes de 50 % y 20 % son una propuesta. «Cliente contestó» se llena cuando las asesoras registren las llamadas en la bandeja.`}>
         {qfError && <p className="text-sm text-red mb-2">{qfError.message}</p>}
         {qf.length ? (
           <TablaScroll>

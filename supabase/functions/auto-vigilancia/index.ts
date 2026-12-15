@@ -152,7 +152,9 @@ async function humano() {
       let siguiente: string | undefined;
       for (let i = 0; i < 10; i++) {
         const d = await mcpLeer(t.conector_url, t.token, { solo: 'requerimiento_humano', limite: 100, ...(siguiente ? { siguiente } : {}) });
-        chats.push(...(d?.conversaciones ?? []));
+        // Si iComfly cambia la respuesta, que quede como error y no como «nadie esperando».
+        if (!Array.isArray(d?.conversaciones)) throw new Error('iComfly respondió sin la lista de conversaciones');
+        chats.push(...d.conversaciones);
         if (!d?.hay_mas || !d?.siguiente) break;
         siguiente = d.siguiente;
       }
