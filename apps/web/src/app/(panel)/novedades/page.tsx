@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createClient, exigirModulo } from "@/lib/supabase/server";
-import { hoyBogota, leerFiltros, rpcArgs } from "@/lib/filtros";
+import { hoyBogota, leerFiltros, rpcArgs, sumarDias } from "@/lib/filtros";
 import { entero, pct } from "@/lib/formato";
 import { infoCuenta, type Semaforo } from "@/lib/paises";
 import { Encabezado } from "@/components/encabezado";
@@ -22,6 +22,26 @@ const agrupar = (filas: Fila[], clave: (f: Fila) => string) => {
   }
   return [...m.values()].sort((a, b) => b.guias - a.guias);
 };
+
+type QF = {
+  cuenta: string; novedad: string; transportadora: string; guias: number; cerradas: number; entregadas: number; devueltas: number;
+  cerradas_1: number; entregadas_1: number; cerradas_2: number; entregadas_2: number;
+  cerradas_contesto: number; entregadas_contesto: number; cerradas_sin_llamada: number; entregadas_sin_llamada: number;
+  dias_a_entrega: number | null;
+};
+const tasa = (e: number, c: number) => (Number(c) > 0 ? Number(e) / Number(c) : null);
+const MIN_CERRADAS = 8;
+// Lo que sugiere el histórico: se reintenta si se entrega la mitad o más, se devuelve si se entrega 20 % o menos.
+function sugerencia(q: QF): { texto: string; s: Semaforo } {
+  const r = tasa(q.entregadas, q.cerradas);
+  if (r == null || Number(q.cerradas) < MIN_CERRADAS) return { texto: "Pocos datos", s: "nada" };
+  const r2 = tasa(q.entregadas_2, q.cerradas_2);
+  const segunda = r2 != null && Number(q.cerradas_2) >= 5 && r2 <= 0.2 ? " · 2.ª vez: devolver" : "";
+  if (r >= 0.5) return { texto: `🔁 Reintentar${segunda}`, s: "verde" };
+  if (r <= 0.2) return { texto: "↩️ Devolver", s: "rojo" };
+  return { texto: `📞 Llamar antes${segunda}`, s: "naranja" };
+}
+const pctN = (e: number, c: number) => (Number(c) > 0 ? `${pct(Number(e) / Number(c))} (${entero(c)})` : "—");
 
 // Recuperación por transportadora: verde ≥ 30 %, amarillo ≥ 15 % (skill effi-dashboard).
 const semRecuperacion = (v: number | null): Semaforo => (v == null ? "nada" : v >= 0.3 ? "verde" : v >= 0.15 ? "naranja" : "rojo");
@@ -64,7 +84,11 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
     );
   }
 
-  const { data, error } = await supabase.rpc("kpi_novedades", rpcArgs(f));
+  const [{ data, error }, { data: qfData, error: qfError }] = await Promise.all([
+    supabase.rpc("kpi_novedades", rpcArgs(f)),
+    supabase.rpc("novedades_que_funciona", { p_cuentas: f.cuentas, p_desde: sumarDias(hoy, -90), p_hasta: hoy }),
+  ]);
+  const qf = ((qfData ?? []) as QF[]).filter((q) => Number(q.guias) >= 3);
   const filas = (data ?? []) as Fila[];
   const total = filas.reduce((a, r) => a + Number(r.guias), 0);
   const rec = filas.reduce((a, r) => a + Number(r.recuperadas), 0);
@@ -134,6 +158,39 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
           ) : <Vacio>Sin datos.</Vacio>}
         </Panel>
       </div>
+
+      <Panel titulo="🧭 Qué funciona: reintentar o devolver" className="mt-3"
+        detalle={`Últimos 90 días, por tipo de novedad y transportadora. «Se entrega» cuenta solo guías ya cerradas (entre paréntesis, cuántas). Sugerencia con ${MIN_CERRADAS} o más cerradas: reintentar si se entrega el 50 % o más, devolver si se entrega el 20 % o menos, si no llamar antes.`}>
+        {qfError && <p className="text-sm text-red mb-2">{qfError.message}</p>}
+        {qf.length ? (
+          <TablaScroll>
+            <thead><tr>
+              <th>Novedad</th><th>Transportadora</th><th className="text-right">Guías</th><th className="text-right">Se entrega</th>
+              <th className="text-right">1.ª novedad</th><th className="text-right">2.ª o más</th><th className="text-right">Cliente contestó</th>
+              <th className="text-right">Sin llamada</th><th className="text-right">Días a entrega</th><th>Sugerencia</th>
+            </tr></thead>
+            <tbody>
+              {qf.slice(0, 40).map((q) => {
+                const sg = sugerencia(q);
+                return (
+                  <tr key={`${q.cuenta}|${q.novedad}|${q.transportadora}`}>
+                    <td className="max-w-[16rem] truncate" title={q.novedad}>{q.novedad}</td>
+                    <td className="text-muted">{q.transportadora}</td>
+                    <td className="text-right num">{entero(q.guias)}</td>
+                    <td className="text-right"><Chip s={semRecuperacion(tasa(q.entregadas, q.cerradas))}>{pctN(q.entregadas, q.cerradas)}</Chip></td>
+                    <td className="text-right num text-muted">{pctN(q.entregadas_1, q.cerradas_1)}</td>
+                    <td className="text-right num text-muted">{pctN(q.entregadas_2, q.cerradas_2)}</td>
+                    <td className="text-right num text-muted">{pctN(q.entregadas_contesto, q.cerradas_contesto)}</td>
+                    <td className="text-right num text-muted">{pctN(q.entregadas_sin_llamada, q.cerradas_sin_llamada)}</td>
+                    <td className="text-right num text-muted">{q.dias_a_entrega ?? "—"}</td>
+                    <td><Chip s={sg.s}>{sg.texto}</Chip></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </TablaScroll>
+        ) : <Vacio>Sin novedades cerradas en los últimos 90 días.</Vacio>}
+      </Panel>
     </>
   );
 }
