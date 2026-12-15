@@ -16,7 +16,7 @@ export function ReglasModo({ cuenta, modo }: { cuenta: string; modo: string }) {
   const [ocupado, setOcupado] = useState(false);
   async function cambiar(m: string) {
     if (m === modo) return;
-    if (m === "activo" && !confirm("Desde ahora el panel mandará a Effi los nuevos intentos y las devoluciones de estas reglas, sin pasar por las asesoras. ¿Activar?")) return;
+    if (m === "activo" && !confirm("Desde ahora, las novedades que lleguen y cumplan estas reglas se mandan solas a Effi (nuevo intento o devolución), sin pasar por las asesoras. Las que ya están en la bandeja siguen con ellas. ¿Activar?")) return;
     setOcupado(true);
     const { error } = await createClient().rpc("novedad_reglas_modo", { p_cuenta: cuenta, p_modo: m });
     setOcupado(false);
