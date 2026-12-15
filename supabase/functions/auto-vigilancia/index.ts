@@ -5,6 +5,8 @@
 // POST /functions/v1/auto-vigilancia?cuenta=TIENDA_CO → solo esa cuenta (lo usa effi-webhook)
 // POST /functions/v1/auto-vigilancia?despacho=1 → cron cada 30 min: guías de los últimos 5 días de todas las cuentas,
 //   para ⏱ Despacho (si ya están en una relación de despacho). Solo lee.
+// POST /functions/v1/auto-vigilancia?humano=1 → cron cada 5 min: chats de iComfly con «Requerimiento humano» de cada
+//   tienda conectada (herramienta de lectura listar_conversaciones_recientes del Conector IA). Solo lee.
 //
 // Por cada cuenta con modo distinto de "apagado" en auto_config: trae de Effi las órdenes de venta y las
 // remisiones de venta creadas en los últimos 3 días y las reenvía crudas a Postgres (rpc auto_ingest), que
@@ -124,6 +126,45 @@ async function despacho() {
   return resumen;
 }
 
+// 🙋 Requiere humano: una llamada JSON-RPC a la herramienta de LECTURA del Conector IA de iComfly.
+async function mcpLeer(url: string, token: string, args: Record<string, unknown>) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'listar_conversaciones_recientes', arguments: args } }),
+  });
+  let raw = await res.text();
+  if (!res.ok) throw new Error(`iComfly HTTP ${res.status}`);
+  // Si responde como stream, el JSON va en la línea «data:».
+  if (/^\s*(event|data):/m.test(raw)) raw = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5)).join('');
+  const r = JSON.parse(raw);
+  const texto = r?.result?.content?.[0]?.text ?? '';
+  if (r?.error || r?.result?.isError) throw new Error(String(r?.error?.message ?? texto).slice(0, 200));
+  return JSON.parse(texto);
+}
+
+async function humano() {
+  const tiendas: { id: number; nombre: string; conector_url: string; token: string }[] = await rpc('icomfly_tiendas_con_token', '{}');
+  const resumen: Record<string, unknown> = {};
+  for (const t of tiendas) {
+    try {
+      const chats: unknown[] = [];
+      let siguiente: string | undefined;
+      for (let i = 0; i < 10; i++) {
+        const d = await mcpLeer(t.conector_url, t.token, { solo: 'requerimiento_humano', limite: 100, ...(siguiente ? { siguiente } : {}) });
+        chats.push(...(d?.conversaciones ?? []));
+        if (!d?.hay_mas || !d?.siguiente) break;
+        siguiente = d.siguiente;
+      }
+      resumen[t.nombre] = await rpc('humano_ingest', JSON.stringify({ p_tienda: t.id, p_chats: chats }));
+    } catch (e) {
+      resumen[t.nombre] = { error: String(e).slice(0, 200) };
+      await rpc('humano_ingest', JSON.stringify({ p_tienda: t.id, p_chats: [], p_error: String(e) })).catch(() => {});
+    }
+  }
+  return resumen;
+}
+
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -133,6 +174,7 @@ Deno.serve(async (req) => {
   if (!token || !(await rpc('effi_check_sync_token', JSON.stringify({ p_token: token })))) {
     return json(401, { ok: false, mensaje: 'Token inválido' });
   }
+  if (new URL(req.url).searchParams.get('humano') === '1') return json(200, { ok: true, resumen: await humano() });
   if (new URL(req.url).searchParams.get('despacho') === '1') {
     // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
     EdgeRuntime.waitUntil(despacho().then((r) => console.log('despacho', JSON.stringify(r))).catch((e) => console.error('despacho', e)));

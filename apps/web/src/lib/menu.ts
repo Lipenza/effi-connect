@@ -24,6 +24,7 @@ export const MENU_PRINCIPAL: ItemMenu[] = [
   { href: "/operacion", label: "Panel de operación", emoji: "🧭", estado: "vivo", modulo: "resumen", noProveeduria: true },
   { href: "/oficina", label: "Disp. en Oficina", emoji: "🏤", estado: "vivo", modulo: "oficina", noProveeduria: true },
   { href: "/novedades", label: "Novedades", emoji: "⚠️", estado: "vivo", modulo: "novedades", noProveeduria: true },
+  { href: "/humano", label: "Requiere humano", emoji: "🙋", estado: "vivo", modulo: "oficina", noProveeduria: true },
   { href: "/agente", label: "Agente", emoji: "🤖", estado: "vivo", modulo: "automatizacion" },
   { href: "/despacho", label: "Despacho", emoji: "⏱️", estado: "vivo", modulo: "guias", noProveeduria: true },
   { href: "/proveeduria", label: "Proveeduría", emoji: "🏭", estado: "vivo", modulo: "proveeduria", soloProveeduria: true },
