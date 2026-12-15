@@ -88,6 +88,9 @@ export default async function DespachoPage({ searchParams }: { searchParams: Pro
         varios
       />
       {error && <p className="text-sm text-red mb-4">{error.message}</p>}
+      {ultima && (
+        <p className="text-xs text-muted mb-2">Última revisión {haceCuanto(ultima.en)}: {JSON.stringify(ultima.resumen).slice(0, 400)}</p>
+      )}
       {fallas.length > 0 && (
         <p className="text-sm text-amber mb-4">⚠️ La última revisión ({haceCuanto(ultima?.en)}) no pudo leer: {fallas.map(([c, v]) => `${c}: ${String((v as { error: unknown }).error)}`).join(" · ")}</p>
       )}
