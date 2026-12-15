@@ -55,9 +55,9 @@ type Senales = {
 type Reglas = {
   modo: string | null; es_owner: boolean;
   decisiones: { guia: string; nombre_novedad: string; transportadora: string; ciudad: string; regla: string; accion: string; modo: string;
-    nombre_solucion: string | null; detalle: string | null; creado_en: string; envio_estado: string | null; envio_mensaje: string | null }[];
+    nombre_solucion: string | null; detalle: string | null; sin_reparto: boolean; creado_en: string; envio_estado: string | null; envio_mensaje: string | null }[];
 };
-const REGLA_TXT: Record<string, string> = { rehusa_sin_reparto: "«Se rehúsa» sin salir a reparto", segunda_novedad: "Segunda novedad" };
+const REGLA_TXT: Record<string, string> = { rehusa_primera: "«Se rehúsa» (1.ª vez)", segunda_novedad: "Segunda novedad" };
 
 // Recuperación por transportadora: verde ≥ 30 %, amarillo ≥ 15 % (skill effi-dashboard).
 const semRecuperacion = (v: number | null): Semaforo => (v == null ? "nada" : v >= 0.3 ? "verde" : v >= 0.15 ? "naranja" : "rojo");
@@ -181,7 +181,7 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
 
       {reg && (
         <Panel titulo="🤖 Reglas automáticas" className="mt-3"
-          detalle="Cada 15 min. «Se rehúsa» que llega directo desde «En tránsito» (no salió a reparto) en la primera novedad → nuevo intento con los datos de la guía, y queda para reclamarle a la transportadora. Segunda novedad de la misma guía → devolver. Lo demás sigue en la bandeja."
+          detalle="Cada 15 min. «Se rehúsa» la primera vez → nuevo intento con los datos de la guía (si no salió a reparto, queda marcada para reclamarle a la transportadora). Si vuelve a rehusarse → la llama la asesora desde la bandeja. Otra segunda novedad de la misma guía → devolver. Lo demás sigue en la bandeja."
           accion={reg.es_owner ? <ReglasModo cuenta={cuenta} modo={reg.modo ?? "apagado"} /> : <Chip s="nada">{reg.modo ?? "apagado"}</Chip>}>
           {reg.decisiones.length ? (
             <TablaScroll>
@@ -190,7 +190,7 @@ export default async function NovedadesPage({ searchParams }: PageProps<"/noveda
                 <tr key={`${d.guia}|${d.modo}|${d.creado_en}`}>
                   <td className="text-muted text-xs">{new Date(d.creado_en).toLocaleString("es-CO", { timeZone: "America/Bogota", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</td>
                   <td className="font-mono text-xs">{d.guia}</td>
-                  <td>{REGLA_TXT[d.regla] ?? d.regla}</td>
+                  <td>{REGLA_TXT[d.regla] ?? d.regla}{d.sin_reparto && <span className="ml-1 text-xs text-amber" title="Llegó directo de «En tránsito»: no salió a reparto">· sin reparto, reclamar</span>}</td>
                   <td>{d.accion === "reintentar" ? "🔁 Nuevo intento" : "↩️ Devolver"}</td>
                   <td className="text-sm">{d.nombre_solucion ?? "—"}</td>
                   <td className="text-muted">{d.transportadora}</td>
