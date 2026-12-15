@@ -25,6 +25,8 @@ export type FilaNovedad = {
   llamadas: Record<string, { r: Resultado; u: string | null; en: string }>;
   envio: { id: number; estado: "enviando" | "enviada" | "error"; mensaje: string | null; solucion: string | null; usuario: string | null; en: string } | null;
 };
+type MsgChat = { de: string; texto: string; en: string };
+type ChatNovedad = { tienda: string | null; mensajes: MsgChat[]; cliente_ultimo_en: string | null; revisado_en: string };
 export type Solucion = { cuenta: string; transportadora_efficommerce: number; id_solucion: number; nombre_solucion: string; pide_entrega: boolean; veces: number };
 type Medidor = { llegaron: number; llamadas: number; contactados: number; solucionadas: number; cambiaron: number; entregadas: number; pendientes: number; respuesta_min: number | null };
 export type Medidores = { cuentas: (Medidor & { cuenta: string })[]; asesoras: (Medidor & { email: string; nombre: string })[] };
@@ -59,19 +61,23 @@ export function NovedadesBandeja({ cuenta, desde, hasta, filas: inicial, solucio
   const [copiada, setCopiada] = useState<string | null>(null);
   const supabase = useMemo(() => createClient(), []);
   const vivo = useRef(true);
+  const [chats, setChats] = useState<Record<string, ChatNovedad>>({});
 
   // Bandeja y medidores se refrescan solos: las novedades nuevas aparecen arriba sin recargar la página.
   const recargar = useCallback(async () => {
-    const [b, m] = await Promise.all([
+    const [b, m, ch] = await Promise.all([
       supabase.rpc("novedades_bandeja", { p_cuentas: [cuenta] }),
       supabase.rpc("novedades_medidores", { p_cuentas: [cuenta], p_desde: desde, p_hasta: hasta }),
+      supabase.rpc("novedad_chats_ver", { p_cuenta: cuenta }),
     ]);
     if (!vivo.current) return;
+    if (ch.data) setChats(ch.data as Record<string, ChatNovedad>);
     if (b.data) setFilas(b.data as FilaNovedad[]);
     if (m.data) setMed(m.data as Medidores);
   }, [supabase, cuenta, desde, hasta]);
   useEffect(() => {
     vivo.current = true;
+    recargar(); // de una vez, para traer los chats de iComfly sin esperar 30 s
     const t = setInterval(recargar, 30_000), r = setInterval(() => setAhora(Date.now()), 30_000);
     return () => { vivo.current = false; clearInterval(t); clearInterval(r); };
   }, [recargar]);
@@ -257,6 +263,7 @@ export function NovedadesBandeja({ cuenta, desde, hasta, filas: inicial, solucio
                   <td className="px-2 py-1.5 max-w-[15rem]">
                     <div className="font-semibold truncate" title={f.novedad ?? ""}>{f.novedad}</div>
                     <div className="text-muted truncate" title={f.aclaracion ?? ""}>{f.aclaracion}</div>
+                    <ChatCliente chat={chats[`${f.empresa}|${f.id}`]} ahora={ahora} />
                   </td>
                   <td className="px-2 py-1.5 min-w-[10rem] max-w-[14rem] font-semibold text-blue-2" title={f.contenido ?? ""}>
                     <div className="line-clamp-2">{f.contenido ?? "—"}</div>
@@ -387,5 +394,26 @@ function Medidor({ titulo, valor, texto, color, sub }: { titulo: string; valor?:
       <div className="num text-2xl font-semibold mt-0.5" style={color ? { color } : undefined}>{texto ?? entero(valor ?? 0)}</div>
       {sub && <div className="text-[10px] text-muted">{sub}</div>}
     </div>
+  );
+}
+
+// 💬 Lo que el cliente habló en iComfly desde que llegó la novedad (se lee cada 10 min, sin escribir en iComfly).
+function ChatCliente({ chat, ahora }: { chat?: ChatNovedad; ahora: number }) {
+  if (!chat || !chat.mensajes.length) return null;
+  const ult = [...chat.mensajes].reverse().find((m) => m.de === "cliente");
+  return (
+    <details className="mt-1 text-[11px]">
+      <summary className={`cursor-pointer truncate ${ult ? "text-green font-semibold" : "text-muted"}`}>
+        {ult ? `💬 Cliente (hace ${hace(ult.en, ahora)}): ${ult.texto}` : `💬 iComfly le escribió; el cliente no ha respondido`}
+      </summary>
+      <div className="mt-1 max-w-[22rem] space-y-1 rounded-lg border border-line bg-bg p-2 whitespace-normal">
+        {chat.mensajes.map((m, i) => (
+          <div key={i} className={m.de === "cliente" ? "text-text" : "text-muted"}>
+            <span className="font-semibold">{m.de === "cliente" ? "Cliente" : m.de === "bot" ? "Bot" : "Equipo"}:</span> {m.texto}
+          </div>
+        ))}
+        {chat.tienda && <div className="text-[10px] text-muted">Chat de {chat.tienda} en iComfly</div>}
+      </div>
+    </details>
   );
 }

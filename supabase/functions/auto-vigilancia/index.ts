@@ -133,11 +133,11 @@ async function despacho() {
 }
 
 // 🙋 Requiere humano: una llamada JSON-RPC a la herramienta de LECTURA del Conector IA de iComfly.
-async function mcpLeer(url: string, token: string, args: Record<string, unknown>) {
+async function mcpLeer(url: string, token: string, args: Record<string, unknown>, herramienta = 'listar_conversaciones_recientes') {
   const res = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'listar_conversaciones_recientes', arguments: args } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: herramienta, arguments: args } }),
   });
   let raw = await res.text();
   if (!res.ok) throw new Error(`iComfly HTTP ${res.status}`);
@@ -173,6 +173,46 @@ async function humano() {
   return resumen;
 }
 
+// 💬 Chats de las novedades pendientes: lo que el cliente habló en iComfly desde que llegó la novedad. Solo lee.
+const QUIEN_MCP: Record<string, string> = { customer: 'cliente', bot: 'bot', admin: 'equipo', agent: 'equipo', user: 'equipo' };
+async function novedadChats() {
+  const pend: { cuenta: string; empresa: number; id: number; desde: string; telefono: string | null; tiendas: number[] }[] =
+    await rpc('novedad_chat_pendientes', '{}');
+  const tiendas: { id: number; nombre: string; conector_url: string; token: string }[] = await rpc('icomfly_tiendas_con_token', '{}');
+  const filas: unknown[] = [];
+  let errores = 0;
+  // Un mismo teléfono puede tener varias novedades: se lee una vez por tienda.
+  const cache = new Map<string, { content?: string; sender_type?: string; created_at?: string }[] | null>();
+  for (const n of pend) {
+    const tel = (n.telefono ?? '').match(/\d{7,}/)?.[0] ?? '';
+    if (!tel) continue;
+    const desde = Date.parse(n.desde) - 3600_000;
+    let mejor: { tienda: { id: number; nombre: string }; msgs: { de: string; texto: string; en: string }[] } | null = null;
+    for (const tid of n.tiendas) {
+      const t = tiendas.find((x) => x.id === tid);
+      if (!t) continue;
+      const k = `${tid}|${tel}`;
+      if (!cache.has(k)) {
+        try {
+          const d = await mcpLeer(t.conector_url, t.token, { telefono: tel, limite: 40 }, 'ver_conversacion_whatsapp');
+          cache.set(k, Array.isArray(d?.mensajes) ? d.mensajes : []);
+        } catch { cache.set(k, null); errores++; }
+      }
+      const todos = cache.get(k) ?? [];
+      const msgs = todos
+        .filter((m) => m.created_at && Date.parse(m.created_at) >= desde && (m.content ?? '').trim())
+        .map((m) => ({ de: QUIEN_MCP[m.sender_type ?? ''] ?? (m.sender_type ?? ''), texto: String(m.content).slice(0, 500), en: m.created_at! }))
+        .slice(-15);
+      if (msgs.length && (!mejor || msgs.at(-1)!.en > mejor.msgs.at(-1)!.en)) mejor = { tienda: t, msgs };
+    }
+    const ultCliente = mejor?.msgs.filter((m) => m.de === 'cliente').at(-1)?.en ?? null;
+    filas.push({ cuenta: n.cuenta, empresa: n.empresa, id: n.id, tienda_id: mejor?.tienda.id ?? null, tienda: mejor?.tienda.nombre ?? null,
+      telefono: tel, mensajes: mejor?.msgs ?? [], cliente_ultimo_en: ultCliente });
+  }
+  const guardadas = filas.length ? await rpc('novedad_chat_guardar', JSON.stringify({ p_filas: filas })) : 0;
+  return { novedades: pend.length, guardadas, errores };
+}
+
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -181,6 +221,11 @@ Deno.serve(async (req) => {
   const token = req.headers.get('x-sync-token') || '';
   if (!token || !(await rpc('effi_check_sync_token', JSON.stringify({ p_token: token })))) {
     return json(401, { ok: false, mensaje: 'Token inválido' });
+  }
+  if (new URL(req.url).searchParams.get('novchat') === '1') {
+    const r = await novedadChats().catch((e) => ({ error: String(e).slice(0, 300) }));
+    await rpc('vigia_registrar', JSON.stringify({ p_tipo: 'novchat', p_resumen: r })).catch(() => {});
+    return json(200, { ok: true, resumen: r });
   }
   if (new URL(req.url).searchParams.get('humano') === '1') {
     const r = await humano().catch((e) => ({ error: String(e).slice(0, 300) }));
