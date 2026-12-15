@@ -3,6 +3,8 @@
 // POST /functions/v1/auto-vigilancia         (cabecera x-sync-token, el mismo de effi-sync) → cron cada 2 minutos
 // POST /functions/v1/auto-vigilancia?mes=1   → cron cada hora: trae todo el mes en curso (para los totales del mes)
 // POST /functions/v1/auto-vigilancia?cuenta=TIENDA_CO → solo esa cuenta (lo usa effi-webhook)
+// POST /functions/v1/auto-vigilancia?despacho=1 → cron cada 30 min: guías de los últimos 5 días de todas las cuentas,
+//   para ⏱ Despacho (si ya están en una relación de despacho). Solo lee.
 //
 // Por cada cuenta con modo distinto de "apagado" en auto_config: trae de Effi las órdenes de venta y las
 // remisiones de venta creadas en los últimos 3 días y las reenvía crudas a Postgres (rpc auto_ingest), que
@@ -37,11 +39,11 @@ async function tabla(path: string) {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Todas las páginas de un recurso en el rango, como respuestas crudas (sin parsear las filas).
-async function traer(key: string, recurso: string, desde: string, hasta: string): Promise<string[]> {
+async function traer(key: string, recurso: string, desde: string, hasta: string, extra: Record<string, string> = {}): Promise<string[]> {
   const paginas: string[] = [];
   for (let pagina = 1, total = 1; pagina <= total && pagina <= 40; pagina++) {
     if (pagina > 1) await sleep(MIN_GAP_MS);
-    const qs = new URLSearchParams({ desde, hasta, por_pagina: '100', pagina: String(pagina) });
+    const qs = new URLSearchParams({ ...extra, desde, hasta, por_pagina: '100', pagina: String(pagina) });
     const res = await fetch(`${EFFI_API}/${recurso}?${qs}`, {
       headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
     });
@@ -102,6 +104,26 @@ async function correr(mes: boolean, solo: string | null = null) {
   return resumen;
 }
 
+// ⏱ Despacho: guías vigentes de los últimos 5 días de cada cuenta con API key (relación de despacho sí o no).
+async function despacho() {
+  const keys: { slug: string; api_key: string }[] = await rpc('effi_get_api_keys', '{}');
+  const cuentas: { slug: string; tz_offset_min: number }[] = await tabla('effi_accounts?select=slug,tz_offset_min');
+  const resumen: Record<string, unknown> = {};
+  for (const { slug, api_key } of keys) {
+    try {
+      const off = cuentas.find((c) => c.slug === slug)?.tz_offset_min ?? 0;
+      const hoy = Date.now() + off * 60_000;
+      const dia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+      const paginas = await traer(api_key, 'guia_transporte', dia(hoy - 5 * DAY_MS), dia(hoy + DAY_MS), { vigente: '1' });
+      resumen[slug] = await rpc('despacho_ingest', `{"p_cuenta":${JSON.stringify(slug)},"p_paginas":[${paginas.join(',')}]}`);
+    } catch (e) {
+      resumen[slug] = { error: String(e).slice(0, 200) };
+    }
+    await sleep(MIN_GAP_MS);
+  }
+  return resumen;
+}
+
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -110,6 +132,11 @@ Deno.serve(async (req) => {
   const token = req.headers.get('x-sync-token') || '';
   if (!token || !(await rpc('effi_check_sync_token', JSON.stringify({ p_token: token })))) {
     return json(401, { ok: false, mensaje: 'Token inválido' });
+  }
+  if (new URL(req.url).searchParams.get('despacho') === '1') {
+    // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
+    EdgeRuntime.waitUntil(despacho().then((r) => console.log('despacho', JSON.stringify(r))).catch((e) => console.error('despacho', e)));
+    return json(202, { ok: true, mensaje: 'Despacho' });
   }
   // El mes completo tarda más que una petición normal: responde de una vez y trabaja en segundo plano.
   if (new URL(req.url).searchParams.get('mes') === '1') {

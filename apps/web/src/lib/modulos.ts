@@ -5,7 +5,7 @@ export const MODULOS = [
   { id: "resumen", nombre: "Datos", detalle: "Ventas, despachos, PyG, utilidad y panel de operación", rutas: ["/", "/operacion"] },
   { id: "global", nombre: "Global", detalle: "Todos los países juntos", rutas: ["/global"] },
   { id: "oficina", nombre: "Disponible en oficina", detalle: "CRM para llamar a los clientes", rutas: ["/oficina"] },
-  { id: "guias", nombre: "Guías y En vivo", detalle: "Transportadoras, ciudades y la operación en vivo", rutas: ["/guias", "/en-vivo"] },
+  { id: "guias", nombre: "Guías y En vivo", detalle: "Transportadoras, ciudades, la operación en vivo y el despacho de las bodegas", rutas: ["/guias", "/en-vivo", "/despacho"] },
   { id: "novedades", nombre: "Novedades", detalle: "Novedades de las guías", rutas: ["/novedades"] },
   { id: "dinero", nombre: "Dinero", detalle: "Wallet y PyG, Wallet en vivo y guías sin liquidar", rutas: ["/dinero", "/wallet-en-vivo", "/sin-liquidar"] },
   { id: "automatizacion", nombre: "Agente", detalle: "Órdenes de venta y novedades del agente", rutas: ["/agente"] },
