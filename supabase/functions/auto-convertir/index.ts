@@ -668,7 +668,7 @@ const CO_VENTANA_DIAS = 3;
 // Bodegas (convenio dropshipping de Effi): remitente de la guía, si puede ir por Domina y precios oficiales (bodega propia).
 type BodegaCo = { nombre: string; remitente: number; domina: boolean; activa: boolean; precios: Record<string, number[]> | null };
 const CO_PROPIA: BodegaCo = { nombre: 'Bodega Bogotá (Lipenza/Kids)', remitente: 2, domina: true, activa: true,
-  precios: { '15': [119990, 109990, 159990, 199990, 209970, 143990], '17': [159990, 209990] } };
+  precios: { '15': [119990, 109990, 159990, 199990, 209970, 143990], '17': [109990, 159990, 209990] } };
 const CO_BODEGAS: Record<string, BodegaCo> = {
   '': CO_PROPIA, DwGT86eu: CO_PROPIA,
   ct8FJkRn: { nombre: 'DENUEVOO (Cali)', remitente: 6, domina: false, activa: true, precios: null },
