@@ -36,7 +36,14 @@ export default async function DespachoPage({ searchParams }: { searchParams: Pro
   await exigirModulo("guias");
   const f = leerFiltros(await searchParams);
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("despacho_lista", { p_dias: 7 });
+  const [{ data, error }, { data: corrida }] = await Promise.all([
+    supabase.rpc("despacho_lista", { p_dias: 7 }),
+    supabase.rpc("vigia_ultima", { p_tipo: "despacho" }),
+  ]);
+  const ultima = corrida as { en: string; resumen: Record<string, unknown> } | null;
+  const fallas: [string, unknown][] = !ultima ? [] : typeof ultima.resumen?.error === "string"
+    ? [["revisión", { error: ultima.resumen.error }]]
+    : Object.entries(ultima.resumen ?? {}).filter(([, v]) => v && typeof v === "object" && "error" in (v as object));
   const ahora = Date.now();
   const todas = ((data ?? []) as Guia[]).filter((g) => !f.cuentas?.length || f.cuentas.includes(g.cuenta));
 
@@ -80,6 +87,9 @@ export default async function DespachoPage({ searchParams }: { searchParams: Pro
         varios
       />
       {error && <p className="text-sm text-red mb-4">{error.message}</p>}
+      {fallas.length > 0 && (
+        <p className="text-sm text-amber mb-4">⚠️ La última revisión ({haceCuanto(ultima?.en)}) no pudo leer: {fallas.map(([c, v]) => `${c}: ${String((v as { error: unknown }).error)}`).join(" · ")}</p>
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
         {cuentas.map((c) => {

@@ -174,10 +174,17 @@ Deno.serve(async (req) => {
   if (!token || !(await rpc('effi_check_sync_token', JSON.stringify({ p_token: token })))) {
     return json(401, { ok: false, mensaje: 'Token inválido' });
   }
-  if (new URL(req.url).searchParams.get('humano') === '1') return json(200, { ok: true, resumen: await humano() });
+  if (new URL(req.url).searchParams.get('humano') === '1') {
+    const r = await humano().catch((e) => ({ error: String(e).slice(0, 300) }));
+    await rpc('vigia_registrar', JSON.stringify({ p_tipo: 'humano', p_resumen: r })).catch(() => {});
+    return json(200, { ok: true, resumen: r });
+  }
   if (new URL(req.url).searchParams.get('despacho') === '1') {
     // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
-    EdgeRuntime.waitUntil(despacho().then((r) => console.log('despacho', JSON.stringify(r))).catch((e) => console.error('despacho', e)));
+    EdgeRuntime.waitUntil(despacho()
+      .catch((e) => ({ error: String(e).slice(0, 300) }))
+      .then((r) => rpc('vigia_registrar', JSON.stringify({ p_tipo: 'despacho', p_resumen: r })))
+      .catch((e) => console.error('despacho', e)));
     return json(202, { ok: true, mensaje: 'Despacho' });
   }
   // El mes completo tarda más que una petición normal: responde de una vez y trabaja en segundo plano.
