@@ -34,7 +34,9 @@ const horasTxt = (h: number) => (h < 1 ? `${Math.round(h * 60)} min` : `${h.toFi
 
 export default async function DespachoPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await exigirModulo("guias");
-  const f = leerFiltros(await searchParams);
+  const sp = await searchParams;
+  // «Todos» quita el parámetro c: sin él se ven todas las cuentas (leerFiltros pondría una por defecto).
+  const c = typeof sp.c === "string" && /^[A-Z0-9_]+$/.test(sp.c) ? sp.c : null;
   const supabase = await createClient();
   const [{ data, error }, { data: corrida }] = await Promise.all([
     supabase.rpc("despacho_lista", { p_dias: 7 }),
@@ -46,7 +48,7 @@ export default async function DespachoPage({ searchParams }: { searchParams: Pro
     : Object.entries(ultima.resumen ?? {}).filter(([, v]) => v && typeof v === "object" && ("error" in (v as object) || "en_curso" in (v as object)))
       .map(([c, v]) => [c, "en_curso" in (v as object) ? { error: "se cortó a mitad de la revisión" } : v] as [string, unknown]);
   const ahora = Date.now();
-  const todas = ((data ?? []) as Guia[]).filter((g) => !f.cuentas?.length || f.cuentas.includes(g.cuenta));
+  const todas = ((data ?? []) as Guia[]).filter((g) => !c || g.cuenta === c);
 
   const pendiente = (g: Guia) => !g.relacion && (g.est == null || g.est <= 1);
   const enAlarma = todas
@@ -83,7 +85,7 @@ export default async function DespachoPage({ searchParams }: { searchParams: Pro
       <Encabezado
         titulo="⏱ Despacho"
         subtitulo={`Guías de los últimos 7 días y si ya están en una relación de despacho, por bodega o proveedor. Alarma: más de ${LIMITE_HORAS} h sin relación (sin contar domingos). Se revisa en Effi cada 30 min · última ${haceCuanto(revisada)}.`}
-        f={f}
+        f={leerFiltros(sp)}
         conFechas={false}
         varios
       />
