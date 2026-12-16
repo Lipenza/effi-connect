@@ -17,7 +17,10 @@ export const dynamic = "force-dynamic";
 
 const horas = (iso: string | null) => (iso ? (Date.now() - Date.parse(iso)) / 3600_000 : 0);
 const esperaTxt = (h: number) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} d`);
-const limpiar = (m: string | null) => (m ?? "").replace(/^Effi:\s*/, "").trim();
+const CODIGOS: Record<string, string> = {
+  requerimiento_humano: "El chat pidió un asesor (ver 🙋 Requiere humano): no sale solo hasta que alguien lo atienda.",
+};
+const limpiar = (m: string | null) => { const t = (m ?? "").replace(/^Effi:\s*/, "").trim(); return CODIGOS[t] ?? t; };
 
 function estado(p: Pedido): { txt: string; color: string } {
   switch (p.asistente) {
