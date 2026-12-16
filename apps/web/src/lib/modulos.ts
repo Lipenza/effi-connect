@@ -5,7 +5,7 @@ export const MODULOS = [
   { id: "resumen", nombre: "Datos", detalle: "Ventas, despachos, PyG, utilidad y panel de operación", rutas: ["/", "/operacion"] },
   { id: "global", nombre: "Global", detalle: "Todos los países juntos", rutas: ["/global"] },
   { id: "oficina", nombre: "Disponible en oficina y Requiere humano", detalle: "CRM para llamar a los clientes y chats de iComfly que piden asesor", rutas: ["/oficina", "/humano"] },
-  { id: "guias", nombre: "Guías y En vivo", detalle: "Transportadoras, ciudades, la operación en vivo y el despacho de las bodegas", rutas: ["/guias", "/en-vivo", "/despacho"] },
+  { id: "guias", nombre: "Guías y En vivo", detalle: "Transportadoras, ciudades, la operación en vivo, el despacho de las bodegas y los pedidos de iComfly sin subir a Effi", rutas: ["/guias", "/en-vivo", "/despacho", "/sin-subir"] },
   { id: "novedades", nombre: "Novedades", detalle: "Novedades de las guías", rutas: ["/novedades"] },
   { id: "dinero", nombre: "Dinero", detalle: "Wallet y PyG, Wallet en vivo y guías sin liquidar", rutas: ["/dinero", "/wallet-en-vivo", "/sin-liquidar"] },
   { id: "automatizacion", nombre: "Agente", detalle: "Órdenes de venta y novedades del agente", rutas: ["/agente"] },

@@ -173,6 +173,40 @@ async function humano() {
   return resumen;
 }
 
+// 📤 Pedidos sin subir: confirmados en iComfly que no llegaron a Effi, con el motivo del envío automático. Solo lee.
+async function sinSubir() {
+  const tiendas: { id: number; nombre: string; conector_url: string; token: string }[] = await rpc('icomfly_tiendas_con_token', '{}');
+  const resumen: Record<string, unknown> = {};
+  for (const t of tiendas) {
+    try {
+      const pedidos: Record<string, unknown>[] = [];
+      for (let pagina = 1; pagina <= 5; pagina++) {
+        const d = await mcpLeer(t.conector_url, t.token, { excluir_ya_en_effi: true, limite: 100, pagina }, 'pedidos_por_despachar');
+        // Si iComfly cambia la respuesta, que quede como error y no como «todo subió».
+        if (!Array.isArray(d?.pedidos)) throw new Error('iComfly respondió sin la lista de pedidos');
+        pedidos.push(...d.pedidos);
+        if (pagina >= (d.paginas ?? 1)) break;
+      }
+      // El motivo sale de la fila del envío automático (solo de los que entraron).
+      const ids = pedidos.filter((x) => x.en_fila_asistente).map((x) => x.id);
+      const motivo = new Map<number, string>();
+      for (let i = 0; i < ids.length; i += 50) {
+        const c = await mcpLeer(t.conector_url, t.token, { order_ids: ids.slice(i, i + 50).join(','), limit: 100 }, 'ver_cola_envio_automatico');
+        for (const f of (Array.isArray(c?.queue) ? c.queue : []) as Record<string, any>[]) {
+          const m = f.failure_reason ?? f.llm_validation_result?.reason ?? null;
+          if (m && !motivo.has(f.order_id)) motivo.set(f.order_id, String(m));
+        }
+      }
+      const filas = pedidos.map((x) => ({ ...x, motivo: motivo.get(x.id as number) ?? null }));
+      resumen[t.nombre] = await rpc('sinsubir_ingest', JSON.stringify({ p_tienda: t.id, p_pedidos: filas }));
+    } catch (e) {
+      resumen[t.nombre] = { error: String(e).slice(0, 200) };
+      await rpc('sinsubir_ingest', JSON.stringify({ p_tienda: t.id, p_pedidos: [], p_error: String(e) })).catch(() => {});
+    }
+  }
+  return resumen;
+}
+
 // 💬 Chats de las novedades pendientes: lo que el cliente habló en iComfly desde que llegó la novedad. Solo lee.
 const QUIEN_MCP: Record<string, string> = { customer: 'cliente', bot: 'bot', admin: 'equipo', agent: 'equipo', user: 'equipo' };
 async function novedadChats() {
@@ -222,6 +256,11 @@ Deno.serve(async (req) => {
   const token = req.headers.get('x-sync-token') || '';
   if (!token || !(await rpc('effi_check_sync_token', JSON.stringify({ p_token: token })))) {
     return json(401, { ok: false, mensaje: 'Token inválido' });
+  }
+  if (new URL(req.url).searchParams.get('sinsubir') === '1') {
+    const r = await sinSubir().catch((e) => ({ error: String(e).slice(0, 300) }));
+    await rpc('vigia_registrar', JSON.stringify({ p_tipo: 'sinsubir', p_resumen: r })).catch(() => {});
+    return json(200, { ok: true, resumen: r });
   }
   if (new URL(req.url).searchParams.get('novchat') === '1') {
     const r = await novedadChats().catch((e) => ({ error: String(e).slice(0, 300) }));
