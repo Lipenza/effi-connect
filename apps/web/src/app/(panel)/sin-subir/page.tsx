@@ -112,11 +112,13 @@ export default async function SinSubirPage() {
                           <div className="font-mono text-xs text-muted">{p.telefono ?? ""}</div>
                         </td>
                         <td className="text-sm">{p.ciudad ?? "—"}<div className="text-xs text-muted">{p.departamento ?? ""}</div></td>
-                        <td className="text-sm max-w-[14rem] whitespace-normal">{p.producto ?? "—"}{p.cantidad && p.cantidad > 1 ? <span className="text-muted"> × {p.cantidad}</span> : null}</td>
+                        <td className="text-sm"><div className="w-48 whitespace-normal">{p.producto ?? "—"}{p.cantidad && p.cantidad > 1 ? <span className="text-muted"> × {p.cantidad}</span> : null}</div></td>
                         <td className="text-right num">{p.total != null ? dinero(p.total, t.cuenta) : "—"}</td>
-                        <td className="text-sm max-w-md whitespace-normal">
-                          <div className={`font-semibold ${e.color}`}>{e.txt}</div>
-                          {p.motivo && <div className="text-xs text-muted mt-0.5">{limpiar(p.motivo)}</div>}
+                        <td className="text-sm">
+                          <div className="w-72 whitespace-normal">
+                            <div className={`font-semibold ${e.color}`}>{e.txt}</div>
+                            {p.motivo && <div className="text-xs text-muted mt-0.5">{limpiar(p.motivo)}</div>}
+                          </div>
                         </td>
                         <td className="text-right text-muted">{fechaHora(p.creado_en)}</td>
                         <td className={`text-right num ${h > 12 ? "text-red font-semibold" : h > 6 ? "text-amber" : "text-muted"}`}>{p.creado_en ? esperaTxt(h) : "—"}</td>
