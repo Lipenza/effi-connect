@@ -476,14 +476,7 @@ async function guiasPendientes(cuenta: string, ahora = false) {
     }
   }
   const desde = new Date(hoy - 3 * DAY_MS).toISOString().slice(0, 10), hasta = new Date(hoy + 2 * DAY_MS).toISOString().slice(0, 10);
-  const todasRems = await api.todas('remision_v', { desde, hasta, vigente: 1 }, PAGINAS_REGLAS);
-  // Diagnóstico temporal (17-dic): por qué una remisión de Guatemala no entra a la lista de guías.
-  if (gt && ahora) {
-    const diag = todasRems.filter((r) => Number(r.id) >= 39).map((r) =>
-      `${r.id}: vig=${r.vigente} guia=${r.id_guia_transporte ?? '-'} total=${r.total} conv=${r.convenio_dropshipping || '-'} yaGuia=${conGuiaGt.has(String(r.id))} fecha=${r.fecha_trans} edadMin=${Math.round((hoy - Date.parse(`${String(r.fecha_trans).replace(' ', 'T')}Z`)) / 60_000)}`);
-    await rpc('auto_evento', { p_cuenta: cuenta, p_sucursal: null, p_id: null, p_paso: 'guia', p_ok: false, p_mensaje: `Diagnóstico remisiones ≥39 (${todasRems.length} en total): ${diag.join(' | ') || 'ninguna'}`.slice(0, 900), p_datos: null });
-  }
-  const rems = todasRems
+  const rems = (await api.todas('remision_v', { desde, hasta, vigente: 1 }, PAGINAS_REGLAS))
     .filter((r) => r.vigente !== '0' && !r.id_guia_transporte && Number(r.total) > 0)
     // Guatemala: toda remisión que llegue sale con guía, la suba iComfly solo o se reenvíe a mano desde Pedidos
     // (17-dic-2026, David: «la idea es que lo que le llegue salga»). Las de oficina de otra transportadora,
