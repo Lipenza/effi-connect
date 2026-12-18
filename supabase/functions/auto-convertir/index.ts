@@ -937,19 +937,38 @@ async function guiasColombia(cuenta: string, ahora = false) {
     }
     if (!ahora && !(await sigueAutomatico(cuenta))) break;
     await ev(null, `${ahora ? 'Ejecutar ahora' : 'Automático'}: haciendo la guía por ${como}…`, { enviado: guia });
-    const g = await api.post('guia_transporte', guia);
-    const p = primeraGuia(g);
+    let g = await api.post('guia_transporte', guia);
+    let p = primeraGuia(g);
+    let usada = t.nombre;
+    // Si la transportadora rechaza la guía, se intenta con la siguiente (18-dic-2026, David: «si una transportadora
+    // rechaza el envío se intenta con otra»). Orden: la elegida → Envía → Inter → Servientrega, sin repetir.
     if (fallaGuia(g, p)) {
-      await ev(false, `${t.nombre} no aceptó la guía: ${detalleGuia(g, p)}. Confirmar cobertura; si no hay, hacerla por Inter o Servientrega`, { enviado: guia, respuesta: g.respuesta, status: g.status });
-      hechas.push({ remision: doc, ok: false });
-      continue;
+      const rechazos = [`${t.nombre}: ${detalleGuia(g, p)}`];
+      const orden = sinRecaudo ? [CO_T.ENVIA_SR, CO_T.INTER_SR] : [CO_T.ENVIA, CO_T.INTER, CO_T.SERVIENTREGA];
+      for (const alt of orden.filter((x) => x.transportadora !== t.transportadora)) {
+        await ev(null, `${t.nombre} rechazó la guía; probando por ${alt.nombre}…`);
+        const intento: Json = { ...guia, idempotency_key: `guia-${r.prefijo}-${r.id}-t${alt.transportadora}`,
+          transportadora: alt.transportadora, t_servicio: alt.t_servicio, t_forma_pago: alt.t_forma_pago };
+        delete intento.est_guia;
+        if (alt.est_guia) intento.est_guia = alt.est_guia;
+        if (alt === CO_T.INTER || alt === CO_T.INTER_SR) Object.assign(intento, { alto: 1, ancho: 1, largo: 1 });
+        g = await api.post('guia_transporte', intento);
+        p = primeraGuia(g);
+        if (!fallaGuia(g, p)) { usada = `${alt.nombre} (después de que ${t.nombre} la rechazó)`; break; }
+        rechazos.push(`${alt.nombre}: ${detalleGuia(g, p)}`);
+      }
+      if (fallaGuia(g, p)) {
+        await ev(false, `Ninguna transportadora aceptó la guía (${rechazos.join(' | ')}). Revisar dirección o cobertura`, { enviado: guia, respuesta: g.respuesta, status: g.status });
+        hechas.push({ remision: doc, ok: false });
+        continue;
+      }
     }
     if (cel) yaCel.set(cel, [...(yaCel.get(cel) ?? []), String(p?.id_transaccion ?? '')]);
     const flete = Number(p?.valor_flete ?? 0);
     if (flete > CO_FLETE_MAX) {
       await ev(false, `Guía ${p?.guia ?? ''} creada con flete $${flete.toLocaleString('es-CO')} (más de $30.000): no se anuló, David decide`, { respuesta: g.respuesta });
     } else {
-      await ev(true, `Guía ${p?.guia ?? ''} creada por ${t.nombre}${flete ? ` (flete $${flete.toLocaleString('es-CO')})` : ''}`, { respuesta: g.respuesta });
+      await ev(true, `Guía ${p?.guia ?? ''} creada por ${usada}${flete ? ` (flete $${flete.toLocaleString('es-CO')})` : ''}`, { respuesta: g.respuesta });
     }
     hechas.push({ remision: doc, ok: true, guia: p?.guia });
   }
