@@ -942,6 +942,15 @@ async function guiasColombia(cuenta: string, ahora = false) {
     let usada = t.nombre;
     // Si la transportadora rechaza la guía, se intenta con la siguiente (18-dic-2026, David: «si una transportadora
     // rechaza el envío se intenta con otra»). Orden: la elegida → Envía → Inter → Servientrega, sin repetir.
+    // Solo se prueba otra transportadora si fue un rechazo claro (la guía salió anulada, o un 4xx de datos/cobertura).
+    // Un 5xx, un timeout, un 401 o un 429 pueden haber creado la guía igual: ahí no se reintenta, para no pagar dos guías.
+    const rechazoClaro = (x: { ok: boolean; status: number }, q: Json | undefined) =>
+      (x.ok && !!q && String(q.vigente) === '0') || (x.status >= 400 && x.status < 500 && ![401, 403, 408, 409, 429].includes(x.status));
+    if (fallaGuia(g, p) && !rechazoClaro(g, p)) {
+      await ev(false, `${t.nombre} respondió con error (${detalleGuia(g, p)}). No se reintentó con otra transportadora: revisar en Effi si la guía se creó`, { enviado: guia, respuesta: g.respuesta, status: g.status });
+      hechas.push({ remision: doc, ok: false });
+      continue;
+    }
     if (fallaGuia(g, p)) {
       const rechazos = [`${t.nombre}: ${detalleGuia(g, p)}`];
       const orden = sinRecaudo ? [CO_T.ENVIA_SR, CO_T.INTER_SR] : [CO_T.ENVIA, CO_T.INTER, CO_T.SERVIENTREGA];
@@ -956,6 +965,7 @@ async function guiasColombia(cuenta: string, ahora = false) {
         p = primeraGuia(g);
         if (!fallaGuia(g, p)) { usada = `${alt.nombre} (después de que ${t.nombre} la rechazó)`; break; }
         rechazos.push(`${alt.nombre}: ${detalleGuia(g, p)}`);
+        if (!rechazoClaro(g, p)) { rechazos.push('error sin respuesta clara: se paró aquí, revisar en Effi si la guía se creó'); break; }
       }
       if (fallaGuia(g, p)) {
         await ev(false, `Ninguna transportadora aceptó la guía (${rechazos.join(' | ')}). Revisar dirección o cobertura`, { enviado: guia, respuesta: g.respuesta, status: g.status });
