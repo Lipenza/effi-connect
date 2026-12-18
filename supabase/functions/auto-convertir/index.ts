@@ -673,7 +673,8 @@ const CO_BODEGAS: Record<string, BodegaCo> = {
 // principal (Bogotá); si el artículo sale de otra bodega o proveedor, el agente no hace la guía y dice qué cambiar en Effi.
 // bodega: texto que debe tener el nombre de la bodega de Effi ('' = no se revisa); convenio: '' = sin convenio (bodega propia).
 // Domina desde Bodega Cali a Bogotá, Medellín y Cali (David, 14-dic).
-const CO_CALI: BodegaCo = { nombre: 'Bodega Cali', remitente: 6, domina: true, activa: true, precios: null };
+const CO_CALI: BodegaCo = { nombre: 'Bodega Cali', remitente: 7, // 7 = Carrera 99 #4A-10 Meléndez; el 6 es la dirección vieja (David, 19-dic-2026)
+  domina: true, activa: true, precios: null };
 const CO_ARTICULOS: Record<string, { producto: string; convenio: string; bodega: string }> = {
   '15': { producto: 'Lipenza', convenio: 'DwGT86eu', bodega: 'bogota' },
   '17': { producto: 'Kids Fokkus', convenio: 'DwGT86eu', bodega: 'bogota' },
