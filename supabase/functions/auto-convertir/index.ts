@@ -863,6 +863,16 @@ async function guiasColombia(cuenta: string, ahora = false) {
     && !malas.some((msg) => msg.includes(`remisión ${r.id_transaccion} `) || msg.includes(`[id=${r.id}]`)));
   const desde6h = new Date(Date.now() - 6 * 3600_000).toISOString();
   const hechas: Json[] = [];
+  // Remisiones de más de CO_VENTANA_DIAS sin guía: el agente ya no las toma. Se avisa una sola vez en el panel para que
+  // no se queden quietas sin que nadie se entere (22-dic-2026, David: «hazlo todo»).
+  const viejas = rems.filter((r) => !r.id_guia_transporte && String(r.fecha_trans).slice(0, 10) < reciente
+    && !deOrden.has(String(r.id)) && !conGuia.has(String(r.id)));
+  for (const r of viejas.slice(0, 20)) {
+    const doc = String(r.id_transaccion ?? r.id);
+    const msg = `Remisión ${doc}: lleva más de ${CO_VENTANA_DIAS} días sin guía y el agente ya no la toma. Hacerla a mano o anular la remisión`;
+    const [ya] = await tabla(`auto_eventos?cuenta=eq.${cuenta}&mensaje=eq.${encodeURIComponent(msg)}&select=id&limit=1`).catch(() => [null]);
+    if (!ya) await rpc('auto_evento', { p_cuenta: cuenta, p_sucursal: null, p_id: null, p_paso: 'guia', p_ok: false, p_mensaje: msg, p_datos: null });
+  }
   for (const r of cand.slice(0, ahora ? MAX_GUIAS_AHORA : MAX_CREAR * 2)) {
     const doc = String(r.id_transaccion ?? r.id);
     const ev = (ok: boolean | null, mensaje: string, datos: Json | null = null) =>
@@ -898,11 +908,16 @@ async function guiasColombia(cuenta: string, ahora = false) {
     if (!sinRecaudo && obs.includes('pagad')) m.push('la observación dice pagado: confirmar si cobra al entregar');
     if (obs.includes('no guia')) m.push('la observación dice NO GUIA');
     if (!r.ciudad_cliente || c.includes('no reconocida')) m.push('ciudad no reconocida');
-    if (CO_SOLO_OFICINA.has(c)) m.push(`${ciudad}: municipio que solo entrega en oficina`);
-    else if (CO_A_VECES_OFICINA.has(c)) m.push(`${ciudad}: a veces solo entrega en oficina`);
-    if (CO_ZONAS_RIESGO.has(c)) m.push(`${ciudad}: zona con más de 30 % de devolución (PROFIX), confirmar con el cliente`);
     const dir = String(r.direccion_cliente ?? '');
-    if (dir.length < 12 || !/\d/.test(dir)) m.push('dirección incompleta');
+    // «Recoger en oficina Interrapidísimo»: la guía sale por Inter a la oficina del municipio, sin pedir número de casa
+    // (22-dic-2026, David: «hazlo todo»). Así se hicieron a mano desde el 16-dic.
+    const oficinaInter = normCo(dir).includes('interrapid');
+    if (!oficinaInter) {
+      if (CO_SOLO_OFICINA.has(c)) m.push(`${ciudad}: municipio que solo entrega en oficina`);
+      else if (CO_A_VECES_OFICINA.has(c)) m.push(`${ciudad}: a veces solo entrega en oficina`);
+    }
+    if (CO_ZONAS_RIESGO.has(c)) m.push(`${ciudad}: zona con más de 30 % de devolución (PROFIX), confirmar con el cliente`);
+    if (!oficinaInter && (dir.length < 12 || !/\d/.test(dir))) m.push('dirección incompleta');
     if (cel.length !== 10 || !cel.startsWith('3')) m.push('celular raro');
     if (yaCel.get(cel)?.length) m.push(`ya tiene guía reciente: ${yaCel.get(cel)!.join(', ')}`);
     const gemelas = rems.filter((x) => x.id !== r.id && telCo(x.telefono_cliente) === cel && String(x.fecha_trans).slice(0, 10) >= reciente)
@@ -917,7 +932,7 @@ async function guiasColombia(cuenta: string, ahora = false) {
       hechas.push({ remision: doc, ok: false, revisar: m });
       continue;
     }
-    const t = transportadoraCo(ciudad, bod!, sinRecaudo);
+    const t = oficinaInter ? (sinRecaudo ? CO_T.INTER_SR : CO_T.INTER) : transportadoraCo(ciudad, bod!, sinRecaudo);
     const contenido = (items.map((x) => `${Math.round(Number(x.cantidad))} * ${x.descripcion_original ?? x.descripcion}`).join(', ').toUpperCase() + '.').slice(0, 80);
     const guia: Json = {
       idempotency_key: `guia-${r.prefijo}-${r.id}`, sucursal: Number(r.sucursal) || 1,
@@ -930,8 +945,9 @@ async function guiasColombia(cuenta: string, ahora = false) {
       destinatario: [Number(r.cliente)], id_pais_destinatario: [Number(r.pais_cliente)],
       id_provincia_destinatario: [Number(r.provincia_cliente)], id_ciudad_destinatario: [Number(r.ciudad_cliente)],
       direccion_destinatario: [dir],
+      ...(t === CO_T.INTER || t === CO_T.INTER_SR ? { alto: 1, ancho: 1, largo: 1 } : {}),
     };
-    const como = `${t.nombre} a ${ciudad}, ${sinRecaudo ? 'sin recaudo' : `cobra $${total.toLocaleString('es-CO')}`}, remitente ${bod!.nombre}`;
+    const como =`${t.nombre} a ${ciudad}, ${sinRecaudo ? 'sin recaudo' : `cobra $${total.toLocaleString('es-CO')}`}, remitente ${bod!.nombre}`;
     if (!crea) {
       if (!(await yaDicho())) await ev(null, `Simulación: haría la guía por ${como}`, { enviado: guia });
       hechas.push({ remision: doc, ok: null, simulada: true, transportadora: t.nombre });
@@ -950,6 +966,12 @@ async function guiasColombia(cuenta: string, ahora = false) {
       (x.ok && !!q && String(q.vigente) === '0') || (x.status >= 400 && x.status < 500 && ![401, 403, 408, 409, 429].includes(x.status));
     if (fallaGuia(g, p) && !rechazoClaro(g, p)) {
       await ev(false, `${t.nombre} respondió con error (${detalleGuia(g, p)}). No se reintentó con otra transportadora: revisar en Effi si la guía se creó`, { enviado: guia, respuesta: g.respuesta, status: g.status });
+      hechas.push({ remision: doc, ok: false });
+      continue;
+    }
+    if (fallaGuia(g, p) && oficinaInter) {
+      // El cliente pidió recoger en oficina de Inter: otra transportadora no sirve. Se le pregunta al cliente.
+      await ev(false, `Inter no aceptó la guía a la oficina de ${ciudad} (${detalleGuia(g, p)}): preguntarle al cliente si recibe en casa o en la oficina de otro municipio`, { enviado: guia, respuesta: g.respuesta, status: g.status });
       hechas.push({ remision: doc, ok: false });
       continue;
     }
