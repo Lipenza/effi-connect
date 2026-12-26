@@ -655,6 +655,14 @@ const CO_SOLO_OFICINA = new Set(['alejandria', 'caicedo', 'chigorodo', 'caceres'
   'puerto libertador', 'valencia', 'campoalegre', 'plato', 'sabanas de san angel', 'guamal', 'cumbal', 'ipiales', 'orito',
   'puerto asis', 'fresno', 'ortega', 'puerto carreno']);
 const CO_A_VECES_OFICINA = new Set(['san alberto', 'barbacoas', 'mocoa', 'buenaventura']);
+// En esos municipios la guía sale a la casa si la dirección está completa: vía con número y placa (Calle 10 # 20-30)
+// o manzana y casa (Mz 1 Cs 2). Si no, o si pide recoger en oficina, queda a revisar (26-dic-2026, David: «sí, cambia la regla»).
+const direccionCompletaCo = (dir: string) => {
+  const d = normCo(dir);
+  if (/\b(reclam|recog|recoj|retir)|\b(en|a) (la )?oficina\b|\boficina (principal )?(de )?(la )?(inter|servi|envia|coordi|domina|transport)/.test(d)) return false;
+  return /\b(calle|cll?|carrera|cra|kra?|cr|avenida|av|diagonal|diag|dg|transversal|transv|tv)\b\.?\s*\d{1,3}\s*[a-z]{0,3}\s*(#|n[ro°º]*\.?|-)?\s*\d{1,3}\s*[a-z]{0,3}\s*-\s*\d{1,3}\b/.test(d)
+    || /\b(manzana|mz)\.?\s*(\d+\s?[a-z]?|[a-z]\d*)\b[\s,.-]*(casa|cs|lote|lt)\.?\s*#?\s*\d+/.test(d);
+};
 const CO_FLETE_MAX = 30000;
 const CO_VENTANA_DIAS = 3;
 // Bodegas (convenio dropshipping de Effi): remitente de la guía, si puede ir por Domina y precios oficiales (bodega propia).
@@ -914,7 +922,7 @@ async function guiasColombia(cuenta: string, ahora = false) {
     const oficinaInter = normCo(dir).includes('interrapid');
     if (!oficinaInter) {
       if (CO_SOLO_OFICINA.has(c)) m.push(`${ciudad}: municipio que solo entrega en oficina`);
-      else if (CO_A_VECES_OFICINA.has(c)) m.push(`${ciudad}: a veces solo entrega en oficina`);
+      else if (CO_A_VECES_OFICINA.has(c) && !direccionCompletaCo(dir)) m.push(`${ciudad}: a veces solo entrega en oficina y la dirección no está completa (falta calle y número, o manzana y casa)`);
     }
     if (CO_ZONAS_RIESGO.has(c)) m.push(`${ciudad}: zona con más de 30 % de devolución (PROFIX), confirmar con el cliente`);
     if (!oficinaInter && (dir.length < 12 || !/\d/.test(dir))) m.push('dirección incompleta');
